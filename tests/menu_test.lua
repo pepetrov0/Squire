@@ -180,6 +180,7 @@ assert(show("player", 2, "LOOT_METHOD") == "", "another submenu is left alone")
 
 party = 0
 assert(open("player") == "Bots,Add Alt Bot,Dismiss Bot", "solo: nobody to command")
+assert(hover("Dismiss Bot") == "Botty", "no group to dismiss from")
 assert(open("target") == "")
 party, leader = 1, false
 assert(open("player") == "", "not the leader")

@@ -43,7 +43,7 @@ These work outside a trade. `guid` is the low part of a character's GUID.
 | `formation <guid> <n>`, `disperse <guid> <n>`, `chat <guid> <n>` | The same with choice `n`, counting from 1. |
 | `range <guid> <type> <yards>` | `range <name> <yards>`; `type` 1 to 4 is spell, heal, shoot, flee. `yards` up to 100, `0` is the default. |
 | `waitattack <guid> <seconds>` | `wait for attack time <seconds>` (up to 99), then `co +wait for attack`, or `co -wait for attack` for `0`. |
-| `focus <guid> <target>` | `focus heal +<name>` for that group member, or `focus heal clear` for `0`. |
+| `focus <guid> <target>` | `focus heal +<name>`, which adds that group member to the bot's focus targets, or `focus heal clear` for `0`. |
 | `specs <guid>` | Reply with `specs <guid>`, a `spec <n> <name>` for each premade spec of the bot's class, and `specs end`. No `spec` messages if the player may not command the bot. |
 | `spec <guid> <n>` | `talents spec <name>` of that spec. |
 | `add <guid>` | Same as `.playerbots bot add`; playerbots checks that the player may add the character. |

@@ -62,7 +62,7 @@ local CATEGORIES = {
                 "Widen the gap between bots.", "Narrow the gap between bots." } } },
     { "Combat", flat = true,
         attack, tankattack, pull, maxdps,
-        { "focus", "Focus Heal", "Healers favour one group member.", fill = function(...) FillFocus(...) end },
+        { "focus", "Focus Heal", "Healers favour the group members picked here. Each pick adds one.", fill = function(...) FillFocus(...) end },
         { "range", "Range", "How far away to cast, heal, shoot or flee.", fill = function(...) FillRange(...) end },
         { "waitattack", "Wait Before Attacking", "Give the tank a head start.", ask = function(guid) AskWait(guid) end } },
     { "Activities", flat = true,
@@ -422,7 +422,7 @@ local function FillRoster(level, _, roster)
         if listed(Flags(guid)) then sorted[#sorted + 1] = guid end
     end
     table.sort(sorted, ByName)
-    if verb == "remove" and #sorted > 0 then
+    if verb == "remove" and #sorted > 0 and InGroup() then
         Add(level, "All in my group", "Log out every bot of mine in the group.", RemoveAll)
     end
     for _, guid in ipairs(sorted) do Add(level, Name(guid), help, OnClick, verb, guid) end
