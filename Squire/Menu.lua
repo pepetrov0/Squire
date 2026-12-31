@@ -1,13 +1,16 @@
 -- Bot actions in the unit menus, under one Squire entry: a bot's own menu acts on it, mine (as
 -- leader) on the whole group, and a target's on whichever of the two I pick.
--- Submenus are popups of our own: 3.3.5 unit menus break on a third level.
+-- 3.3.5 unit menus break on a third level, so the levels below the Squire submenu are filled and
+-- shown here, in the client's own dropdown lists, when the mouse enters their entry.
 -- Menus and rosters are rebuilt often, so buttons carry plain values and nothing is built per button.
 
 -- A command is { verb, label, help }. Extra fields:
 --   when(guid)     whether it is offered; guid 0 is the whole group
 --   confirm        ask first when it goes to the whole group, or "always"
---   choices        { label, ... }: a popup picks one, sent as its number
---   popup(guid)    opens something else
+--   choices        { label, ... }: a submenu picks one, sent as its number
+--   helps          the tooltip of each choice
+--   fill           fill(level, guid, command) adds the entries of its submenu
+--   ask(guid)      asks for more in a dialog
 local grouped -- whether the bot of the open menu is in my group
 
 local function Single(guid) return guid ~= 0 end
@@ -18,7 +21,7 @@ local function Leading()
     return IsPartyLeader()
 end
 
-local OpenRange, OpenWait, OpenFocus, OpenSpecs -- defined below
+local AskWait, FillRange, FillFocus, FillSpecs -- defined below
 
 local follow = { "follow", "Follow Me", "Follow me again." }
 local attack = { "attack", "Attack", "Attack my target." }
@@ -33,24 +36,36 @@ local sellvendor = { "sellvendor", "Sell Unneeded Items",
     "Sell whatever the bot judges vendor or auction goods. This can include better than grey items." }
 local repair = { "repair", "Repair", "Repair at a nearby vendor." }
 
--- Used often enough to sit directly in the Squire submenu.
-local QUICK = { follow, { "stay", "Hold Position", "Stay where you are now." }, attack }
-
+-- Flat categories are sections of the Squire submenu; the rest are submenus, so it fits the screen.
 local CATEGORIES = {
-    { "Movement",
+    { "Movement", flat = true,
+        follow, { "stay", "Hold Position", "Stay where you are now." },
         { "flee", "Fall Back", "Stop fighting and follow me, until told to do something else." },
         { "runaway", "Run Away", "Run from danger." },
         { "summon", "Summon to Me", "Teleport to where I am." },
         { "formation", "Formation", "How bots arrange themselves around me.",
-            choices = { "Chaos", "Near", "Queue", "Circle", "Line", "Shield", "Arrow", "Melee", "Far" } },
+            choices = { "Chaos", "Near", "Queue", "Circle", "Line", "Shield", "Arrow", "Melee", "Far" },
+            helps = {
+                "Loosely around me, shifting every few seconds. The default.",
+                "Each holds a set spot close around me.",
+                "Follow one another in single file.",
+                "Ring their target, or me when they have none.",
+                "Side by side in a line with me in the middle.",
+                "Tanks in front, everyone else behind.",
+                "An arrowhead: tanks first, then melee, ranged and healers.",
+                "Follow the group leader.",
+                "Hang back, and move only when I get far away.",
+            } },
         { "disperse", "Spread Out", "Keep a distance from each other.",
-            choices = { "Enable", "Disable", "Further apart", "Closer together" } } },
-    { "Combat",
-        tankattack, pull, maxdps,
-        { "focus", "Focus Heal", "Healers favour one group member.", popup = function(guid) OpenFocus(guid) end },
-        { "range", "Range", "How far away to cast, heal, shoot or flee.", popup = function(guid) OpenRange(guid) end },
-        { "waitattack", "Wait Before Attacking", "Give the tank a head start.", popup = function(guid) OpenWait(guid) end } },
-    { "Activities",
+            choices = { "Enable", "Disable", "Further apart", "Closer together" },
+            helps = { "Start keeping a distance from each other.", "Stop keeping apart.",
+                "Widen the gap between bots.", "Narrow the gap between bots." } } },
+    { "Combat", flat = true,
+        attack, tankattack, pull, maxdps,
+        { "focus", "Focus Heal", "Healers favour one group member.", fill = function(...) FillFocus(...) end },
+        { "range", "Range", "How far away to cast, heal, shoot or flee.", fill = function(...) FillRange(...) end },
+        { "waitattack", "Wait Before Attacking", "Give the tank a head start.", ask = function(guid) AskWait(guid) end } },
+    { "Activities", flat = true,
         { "grind", "Hunt Nearby", "Look for nearby enemies and fight them." },
         talk, accept, home },
     { "Items and Talents",
@@ -58,7 +73,7 @@ local CATEGORIES = {
         { "upgrade", "Equip Upgrades", "Equip better gear from the bags." },
         sellgray, sellvendor, repair,
         { "specs", "Talent Spec", "Switch to one of the premade specs for its class.", when = Single,
-            popup = function(guid) OpenSpecs(guid) end } },
+            fill = function(...) FillSpecs(...) end } },
     { "Recovery",
         { "release", "Release Spirit", "Release after dying." },
         { "revive", "Revive at Healer", "Revive at the spirit healer." },
@@ -74,7 +89,9 @@ local CATEGORIES = {
             when = function() return grouped end },
         { "giveleader", "Give Me Leader", "Hand group leadership to me. Alt bots only.",
             when = function(guid) return Single(guid) and grouped and not Leading() end },
-        { "chat", "Reply Channel", "Where bots answer.", choices = { "Whisper", "Party", "Guild", "Raid" } } },
+        { "chat", "Reply Channel", "Where bots answer.", choices = { "Whisper", "Party", "Guild", "Raid" },
+            helps = { "Answer me in whispers.", "Answer in party chat.", "Answer in guild chat.",
+                "Answer in raid chat." } } },
 }
 
 -- What a target's menu offers.
@@ -83,13 +100,11 @@ local FRIEND = { talk, accept, home, sellgray, sellvendor, repair }
 
 -- Button texts, built once.
 for _, category in ipairs(CATEGORIES) do
-    category.text = category[1] .. "..."
     for i = 2, #category do
         local command = category[i]
-        command.text = command[2] .. ((command.popup or command.choices) and "..." or "")
+        command.text = command[2] .. (command.ask and "..." or "")
     end
 end
-for _, command in ipairs(QUICK) do command.text = command[2] end
 for _, command in ipairs(ENEMY) do command.text = command[2] end
 for _, command in ipairs(FRIEND) do command.text = command[2] end
 
@@ -121,6 +136,7 @@ local function Request(message)
 end
 
 local ShowSpecs -- defined below
+local specNames = {} -- [guid] = { name, ... }, until the next unit menu
 local specs -- the reply being received: { guid, { name, ... } }
 
 -- Roster events come in bursts and each request queries the database, so wait a second.
@@ -189,22 +205,72 @@ local function Add(level, text, help, func, arg1, arg2)
     UIDropDownMenu_AddButton(info, level)
 end
 
-local picker = CreateFrame("Frame", "SquirePicker", UIParent, "UIDropDownMenuTemplate")
-picker:Hide()
+local waiting -- the guid whose specs submenu says "Loading..."
 
-local function FillPicker()
-    Add(1, picker.title)
-    added = 0
-    picker.fill(picker.first, picker.second)
-    if added == 0 then Add(1, "None") end
+-- ElvUI skins new lists and buttons only when the next menu opens, so do it now, the way it
+-- skinned the first list.
+local function Skin(level)
+    local model = DropDownList1MenuBackdrop
+    if not (ElvUI and model and model.template) then return end
+    local name = "DropDownList" .. level
+    for _, suffix in ipairs({ "Backdrop", "MenuBackdrop" }) do
+        local backdrop = _G[name .. suffix]
+        if not backdrop.template then backdrop:SetTemplate(model.template) end
+    end
+    local skins = ElvUI[1]:GetModule("Skins")
+    for i = 1, _G[name].numButtons do skins:HandleButtonHighlight(_G[name .. "Button" .. i .. "Highlight"]) end
 end
 
--- fill(first, second) adds the popup's entries.
-local function Popup(title, fill, first, second)
-    CloseDropDownMenus()
-    picker.title, picker.fill, picker.first, picker.second = title, fill, first, second
-    UIDropDownMenu_Initialize(picker, FillPicker, "MENU")
-    ToggleDropDownMenu(1, nil, picker, "cursor")
+-- Shows item.fill(level, guid, item) beside the button.
+local function Cascade(button)
+    local parent = button:GetParent()
+    local level = parent:GetID() + 1
+    CloseDropDownMenus(level)
+    UIDropDownMenu_CreateFrames(level, 0) -- the third and fourth lists may not exist yet
+    local name = "DropDownList" .. level
+    local list = _G[name]
+    list.numButtons, list.maxWidth = 0, 0
+    for i = 1, UIDROPDOWNMENU_MAXBUTTONS do _G[name .. "Button" .. i]:Hide() end
+
+    waiting, added = nil, 0
+    button.arg1.fill(level, button.arg2, button.arg1)
+    if added == 0 then Add(level, "None") end
+    Skin(level)
+
+    _G[name .. "Backdrop"]:Hide()
+    _G[name .. "MenuBackdrop"]:Show()
+    list:SetScale(parent:GetScale())
+    list:ClearAllPoints()
+    list:SetPoint("TOPLEFT", button, "TOPRIGHT", 0, 14)
+    list:Show()
+    -- Flip at the screen edges, as the client does.
+    local left, up = list:GetRight() > GetScreenWidth(), list:GetBottom() < 0
+    if left or up then
+        local v, h, other = up and "BOTTOM" or "TOP", left and "RIGHT" or "LEFT", left and "LEFT" or "RIGHT"
+        list:ClearAllPoints()
+        list:SetPoint(v .. h, button, v .. other, 0, up and -14 or 14)
+    end
+end
+
+-- The client reuses its buttons, so each is hooked once and checks what it currently is.
+local hooked = {}
+local function OnEnter(button)
+    if button.func == Cascade then Cascade(button) end
+end
+
+local function AddSubmenu(level, text, item, guid)
+    wipe(info)
+    info.text, info.notCheckable, info.keepShownOnClick = text, 1, 1
+    info.func, info.arg1, info.arg2 = Cascade, item, guid
+    info.icon = "Interface\\ChatFrame\\ChatFrameExpandArrow" -- hasArrow would open Blizzard's submenu
+    added = added + 1
+    UIDropDownMenu_AddButton(info, level)
+    local list = _G["DropDownList" .. level]
+    local button = _G["DropDownList" .. level .. "Button" .. list.numButtons]
+    if not hooked[button] then
+        hooked[button] = true
+        button:HookScript("OnEnter", OnEnter)
+    end
 end
 
 StaticPopupDialogs["SQUIRE_CONFIRM"] = {
@@ -246,18 +312,22 @@ local function Confirm(text, message)
 end
 
 local RANGES = { "Spell", "Heal", "Shoot", "Flee" }
+local RANGE_HELPS = {
+    "How far from the target to cast spells.",
+    "How far from a group member to heal them.",
+    "How far from the target to shoot.",
+    "How far to get away when keeping clear of enemies.",
+}
 
 local function AskRange(_, i, guid)
     AskNumber(RANGES[i] .. " range in yards (0 for default)", "range " .. guid .. " " .. i, 100)
 end
 
-local function FillRange(guid)
-    for i, name in ipairs(RANGES) do Add(1, name, nil, AskRange, i, guid) end
+function FillRange(level, guid)
+    for i, name in ipairs(RANGES) do Add(level, name, RANGE_HELPS[i], AskRange, i, guid) end
 end
 
-function OpenRange(guid) Popup("Range", FillRange, guid) end
-
-function OpenWait(guid)
+function AskWait(guid)
     AskNumber("Seconds to wait before attacking (0 to stop waiting)", "waitattack " .. guid, 99)
 end
 
@@ -273,37 +343,49 @@ end
 
 local function Guid(unit) return tonumber(strsub(UnitGUID(unit), -8), 16) end
 
-local function FillFocus(guid)
+function FillFocus(level, guid)
     local message = "focus " .. guid
-    Add(1, "Nobody in particular", nil, OnClick, message, 0)
+    Add(level, "Nobody in particular", nil, OnClick, message, 0)
     local units, count = Members()
-    for i = 1, count do Add(1, (UnitName(units[i])), nil, OnClick, message, Guid(units[i])) end
+    for i = 1, count do Add(level, (UnitName(units[i])), nil, OnClick, message, Guid(units[i])) end
 end
 
-function OpenFocus(guid) Popup("Focus Heal", FillFocus, guid) end
-
-function OpenSpecs(guid)
-    CloseDropDownMenus()
-    Request("specs " .. guid)
+function FillSpecs(level, guid)
+    local names = specNames[guid]
+    if not names then
+        waiting = guid
+        Add(level, "Loading...")
+        Request("specs " .. guid)
+        return
+    end
+    for i, name in ipairs(names) do Add(level, name, nil, OnClick, "spec " .. guid, i) end
 end
 
-local function FillSpecs(guid, names)
-    for i, name in ipairs(names) do Add(1, name, nil, OnClick, "spec " .. guid, i) end
+-- Refills the submenu if the mouse is still on its entry.
+function ShowSpecs(guid, names)
+    guid = tonumber(guid)
+    specNames[guid] = names
+    local list = DropDownList4 -- Squire, Items and Talents, then this
+    if waiting ~= guid or not (list and list:IsShown()) then return end
+    local _, button = list:GetPoint()
+    if button and button.func == Cascade and button.arg2 == guid then Cascade(button) end
 end
 
-function ShowSpecs(guid, names) Popup("Talent Spec", FillSpecs, guid, names) end
-
-local function FillChoices(command, guid)
+local function FillChoices(level, guid, command)
     local message = command[1] .. " " .. guid
-    for i, choice in ipairs(command.choices) do Add(1, choice, command[3], OnClick, message, i) end
+    for i, choice in ipairs(command.choices) do Add(level, choice, command.helps[i], OnClick, message, i) end
+end
+
+for _, category in ipairs(CATEGORIES) do
+    for i = 2, #category do
+        if category[i].choices then category[i].fill = FillChoices end
+    end
 end
 
 local function Run(_, command, guid)
     local verb, label = command[1], command[2]
-    if command.popup then
-        command.popup(guid)
-    elseif command.choices then
-        Popup(label, FillChoices, command, guid)
+    if command.ask then
+        command.ask(guid)
     elseif command.confirm == "always" or command.confirm and guid == 0 then
         Confirm(label .. (guid == 0 and " (all bots)" or ""), verb .. " " .. guid)
     else
@@ -316,43 +398,50 @@ local function AddCommands(level, commands, first, guid)
     for i = first, #commands do
         local command = commands[i]
         if not command.when or command.when(guid) then
-            Add(level, command.text, command[3], Run, command, guid)
+            if command.fill then
+                AddSubmenu(level, command.text, command, guid)
+            else
+                Add(level, command.text, command[3], Run, command, guid)
+            end
         end
     end
 end
 
-local function FillCategory(category, guid) AddCommands(1, category, 2, guid) end
-
-local function OpenCategory(_, category, guid) Popup(category[1], FillCategory, category, guid) end
+local function FillCategory(level, guid, category) AddCommands(level, category, 2, guid) end
+for _, category in ipairs(CATEGORIES) do category.fill = FillCategory end
 
 local sorted = {}
 local function ByName(a, b) return Name(a) < Name(b) end
 
 local function RemoveAll() Confirm("Dismiss every bot of yours in the group", "remove 0") end
 
-local function FillRoster(verb)
-    local _, help, listed = unpack(ROSTER[verb])
+local function FillRoster(level, _, roster)
+    local verb, help, listed = roster.verb, roster[2], roster[3]
     wipe(sorted)
     for guid in pairs(bots) do
         if listed(Flags(guid)) then sorted[#sorted + 1] = guid end
     end
     table.sort(sorted, ByName)
     if verb == "remove" and #sorted > 0 then
-        Add(1, "All in my group", "Log out every bot of mine in the group.", RemoveAll)
+        Add(level, "All in my group", "Log out every bot of mine in the group.", RemoveAll)
     end
-    for _, guid in ipairs(sorted) do Add(1, Name(guid), help, OnClick, verb, guid) end
+    for _, guid in ipairs(sorted) do Add(level, Name(guid), help, OnClick, verb, guid) end
 end
+for verb, roster in pairs(ROSTER) do roster.verb, roster.fill = verb, FillRoster end
 
-local function Pick(_, verb) Popup(ROSTER[verb][1], FillRoster, verb) end
+local function FillBot(level, guid, commands) AddCommands(level, commands, 1, guid) end
+ENEMY.fill, FRIEND.fill = FillBot, FillBot
 
-local function FillBot(commands, guid) AddCommands(1, commands, 1, guid) end
-
-local function OpenBot(_, commands, guid) Popup(Name(guid), FillBot, commands, guid) end
-
-local function AddSubmenu(guid)
-    AddCommands(2, QUICK, 1, guid)
+local function AddActions(guid)
     for _, category in ipairs(CATEGORIES) do
-        Add(2, category.text, nil, OpenCategory, category, guid)
+        if category.flat then
+            Add(2, category[1])
+            AddCommands(2, category, 2, guid)
+        end
+    end
+    Add(2, "More")
+    for _, category in ipairs(CATEGORIES) do
+        if not category.flat then AddSubmenu(2, category[1], category, guid) end
     end
 end
 
@@ -367,10 +456,10 @@ local function Offer(unit, fill)
         if InGroup() and not Leading() then return end
         if fill then
             grouped = true
-            if InGroup() then AddSubmenu(0) end
+            if InGroup() then AddActions(0) end
             Add(2, "Bots")
-            Add(2, "Add Alt Bot...", ROSTER.add[2], Pick, "add")
-            Add(2, "Dismiss Bot...", ROSTER.remove[2], Pick, "remove")
+            AddSubmenu(2, ROSTER.add[1], ROSTER.add)
+            AddSubmenu(2, ROSTER.remove[1], ROSTER.remove)
         end
         return true
     end
@@ -378,7 +467,7 @@ local function Offer(unit, fill)
     if flags > 0 then
         if fill then
             grouped = UnitInParty(unit) or UnitInRaid(unit)
-            if flags % 2 == 1 then AddSubmenu(guid) end
+            if flags % 2 == 1 then AddActions(guid) end
             if flags >= 2 then Add(2, ROSTER.remove[1], ROSTER.remove[2], OnClick, "remove", guid) end
         end
         return true
@@ -401,10 +490,22 @@ local function Offer(unit, fill)
                 end
                 Add(2, "One Bot")
             end
-            Add(2, Name(bot) .. "...", nil, OpenBot, commands, bot)
+            AddSubmenu(2, Name(bot), commands, bot)
         end
     end
     return found
+end
+
+-- Moves the last entry of the unit menu to just below the title. Only positions change: the
+-- client finds its buttons by index.
+local function MoveToTop()
+    local count = DropDownList1.numButtons
+    for i = 2, count do
+        local button = _G["DropDownList1Button" .. i]
+        local point, relative, relativePoint, x, y = button:GetPoint()
+        local rows = i == count and count - 2 or -1
+        button:SetPoint(point, relative, relativePoint, x, y + rows * UIDROPDOWNMENU_BUTTON_HEIGHT)
+    end
 end
 
 UnitPopupMenus["SQUIRE"] = {} -- UnitPopup_ShowMenu needs a list for the submenu
@@ -414,13 +515,15 @@ hooksecurefunc("UnitPopup_ShowMenu", function(_, _, unit)
     if level > 2 or (level == 2 and UIDROPDOWNMENU_MENU_VALUE ~= "SQUIRE") then return end
 
     if level == 2 then
-        Offer(unit, true)
+        if Offer(unit, true) then Skin(2) end
         return
     end
     if Offer(unit) then
         wipe(info)
         info.text, info.value, info.hasArrow, info.notCheckable = "Squire", "SQUIRE", 1, 1
         UIDropDownMenu_AddButton(info)
+        MoveToTop()
     end
+    wipe(specNames)
     if unit then Request() end -- for the next time a menu opens
 end)

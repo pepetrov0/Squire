@@ -97,9 +97,47 @@ end
 function env.loadMenu()
     UnitPopupMenus = {}
     hooksecurefunc = function(_, f) env.hook = f end
-    UIDropDownMenu_Initialize = function(frame, f) frame.initialize = f end
-    ToggleDropDownMenu = function(_, _, frame) frame.initialize() end
-    UIDropDownMenu_AddButton, CloseDropDownMenus, UnitInRaid = nop, nop, nop
+    UnitInRaid = nop
+    -- The client's dropdown lists, reduced to what the menus touch.
+    UIDROPDOWNMENU_MAXBUTTONS, UIDROPDOWNMENU_BUTTON_HEIGHT = 60, 16
+    GetScreenWidth = function() return 1024 end
+    env.lists = {}
+    for level = 1, 4 do
+        local name = "DropDownList" .. level
+        local list = stub(name)
+        list.id, list.shown, list.numButtons, list.buttons = level, false, 0, {}
+        list.SetPoint = function(self, _, anchor) self.anchor = anchor end
+        list.GetPoint = function(self) return "TOPLEFT", self.anchor end
+        env.lists[level] = list
+        _G[name] = level <= 2 and list or nil -- the client creates the others on demand
+        _G[name .. "Backdrop"], _G[name .. "MenuBackdrop"] = stub(), stub()
+        for i = 1, UIDROPDOWNMENU_MAXBUTTONS do
+            local button = stub(name .. "Button" .. i, list)
+            button.shown = false
+            -- Present up front, so the stub never grows a table while perf_test measures.
+            for _, key in ipairs({ "label", "func", "arg1", "arg2", "hasArrow", "help", "x", "y", "enter" }) do button[key] = false end
+            button.Hide, button.GetParent = button.Hide, button.GetParent
+            button.HookScript = function(self, _, f) self.enter = f end
+            button.SetPoint = function(self, _, _, _, x, y) self.x, self.y = x, y end
+            button.GetPoint = function(self) return "TOPLEFT", list, "TOPLEFT", self.x, self.y end
+            list.buttons[i], _G[button.name] = button, button
+        end
+    end
+    UIDropDownMenu_CreateFrames = function(level)
+        local list = env.lists[level]
+        _G[list.name] = list
+    end
+    CloseDropDownMenus = function(level)
+        for i = level or 1, #env.lists do env.lists[i].shown = false end
+    end
+    UIDropDownMenu_AddButton = function(info, level)
+        local list = env.lists[level or 1]
+        list.numButtons = list.numButtons + 1
+        local button = list.buttons[list.numButtons]
+        button.label, button.func, button.arg1, button.arg2 = info.text, info.func, info.arg1, info.arg2
+        button.hasArrow, button.shown, button.help = info.hasArrow, true, info.tooltipText
+        button.x, button.y = 15, -(list.numButtons - 1) * 16 - 15
+    end
     GetNumRaidMembers = function() return 0 end
     strsub = string.sub
     env.load("Squire/Menu.lua")

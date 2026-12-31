@@ -137,18 +137,23 @@ local function menus()
     end
     roster[#roster + 1] = "bots end"
 
+    local lists = env.lists
     local function open(unit, level)
+        CloseDropDownMenus(level)
+        lists[level].numButtons, lists[level].shown = 0, true
+        if level == 1 then UIDropDownMenu_AddButton(env.title) end
         UIDROPDOWNMENU_MENU_LEVEL, UIDROPDOWNMENU_MENU_VALUE = level, level == 2 and "SQUIRE" or nil
         env.hook(nil, nil, unit)
     end
-    -- { name, the unit whose submenu opens it, the entries to click }
+    env.title = { text = "Name" }
+    -- { name, the unit whose submenu opens it, the entries to hover }
     local popups = {
-        { "category", "player", "Combat..." },
-        { "choices", "player", "Movement...", "Formation..." },
-        { "focus target", "player", "Combat...", "Focus Heal..." },
-        { "alt bot", "player", "Add Alt Bot..." },
-        { "dismiss", "player", "Dismiss Bot..." },
-        { "one bot", "target", "Unit2..." },
+        { "category", "player", "Recovery" },
+        { "choices", "player", "Formation" },
+        { "focus target", "player", "Focus Heal" },
+        { "alt bot", "player", "Add Alt Bot" },
+        { "dismiss", "player", "Dismiss Bot" },
+        { "one bot", "target", "Unit2" },
     }
 
     local function visit()
@@ -169,24 +174,26 @@ local function menus()
     for _, case in ipairs({ { "own", "player" }, { "bot's", "raid2" }, { "target's", "target" } }) do
         check("allocated: " .. case[1] .. " Squire submenu", allocated(open, case[2], 2), 4, "KB")
     end
-    -- Remembers what each button would do, in tables that stop growing after the first menus.
-    local funcs, firsts, seconds = {}, {}, {}
-    UIDropDownMenu_AddButton = function(info)
-        local text = info.text
-        funcs[text], firsts[text], seconds[text] = info.func, info.arg1, info.arg2
+    local function hover(text)
+        for level = #lists, 2, -1 do
+            for i = 1, lists[level].shown and lists[level].numButtons or 0 do
+                local button = lists[level].buttons[i]
+                if button.label == text then return button.enter(button) end
+            end
+        end
+        error("no entry " .. text)
     end
-    local function click(text) funcs[text](nil, firsts[text], seconds[text]) end
     local function popup(case)
         open(case[2], 2)
-        for i = 3, #case do click(case[i]) end
+        for i = 3, #case do hover(case[i]) end
     end
 
     for _, case in ipairs(popups) do
-        popup(case) -- the recorder's tables grow on a first visit
-        check("allocated: " .. case[1] .. " popup", allocated(popup, case), 4, "KB")
+        popup(case) -- hooks the buttons on a first visit
+        check("allocated: " .. case[1] .. " submenu", allocated(popup, case), 4, "KB")
         local start = os.clock()
         for _ = 1, 500 do popup(case) end
-        check("CPU time: " .. case[1] .. " popup", (os.clock() - start) * 1000 / 500, 1, "ms")
+        check("CPU time: " .. case[1] .. " submenu", (os.clock() - start) * 1000 / 500, 1, "ms")
     end
     receive(roster)
     check("allocated: another addon's submenu", allocated(function()

@@ -2,51 +2,78 @@
 -- Drives Squire/Menu.lua through the unit menus.
 local env = dofile("tests/stubs.lua")
 
-local menu, units = {}, { player = 1, party1 = 2, party2 = 3, target = 99 }
+local units = { player = 1, party1 = 2, party2 = 3, target = 99 }
 local party, leader = 1, true
 env.loadMenu()
+local lists = env.lists
 local popup
 StaticPopup_Show = function(which, text, _, data) popup = { which = which, text = text, data = data } end
 UnitInParty = function(unit) return unit ~= "target" end
 UnitCanAttack = function(_, unit) return unit == "target" and units.target == 99 end
-ToggleDropDownMenu = function(_, _, frame) menu = {} frame.initialize() end
-UIDropDownMenu_AddButton = function(info) -- copies, as the client does
-    local button = {}
-    for key, value in pairs(info) do button[key] = value end
-    menu[#menu + 1] = button
-end
 UnitIsPlayer = function(unit) return unit ~= "target" end
 UnitIsUnit = function(a, b) return a == b end
 UnitGUID = function(unit) return format("0x%016X", units[unit]) end
 GetNumPartyMembers = function() return party end
 IsPartyLeader = function() return leader end
 
-local function texts()
-    local list = {}
-    for i, info in ipairs(menu) do list[i] = info.text end
-    return table.concat(list, ",")
+local function deepest()
+    for level = #lists, 1, -1 do
+        if lists[level].shown then return lists[level] end
+    end
 end
 
-local function hover(unit, level, value)
-    menu = {}
+local function texts()
+    local list, out = deepest(), {}
+    for i = 1, list and list.numButtons or 0 do out[i] = list.buttons[i].label end
+    return table.concat(out, ",")
+end
+
+-- A unit menu as the client builds it (title, its own entry, the hook), or the Squire submenu.
+local function show(unit, level, value)
+    CloseDropDownMenus(level)
+    local list = lists[level]
+    list.numButtons, list.shown = 0, true
+    if level == 1 then
+        UIDropDownMenu_AddButton({ text = "Name" })
+        UIDropDownMenu_AddButton({ text = "Cancel" })
+    end
     UIDROPDOWNMENU_MENU_LEVEL, UIDROPDOWNMENU_MENU_VALUE = level, value
     env.hook(nil, nil, unit)
     return texts()
 end
 
--- The unit menu gets one entry; returns what its submenu holds.
+-- The unit menu gets one entry, right below the title; returns what its submenu holds.
 local function open(unit)
-    local top = hover(unit, 1)
-    if top == "" then return "" end
-    assert(top == "Squire" and menu[1].hasArrow, top)
-    return hover(unit, 2, "SQUIRE")
+    CloseDropDownMenus()
+    local top = show(unit, 1)
+    if top == "Name,Cancel" then return "" end
+    assert(top == "Name,Cancel,Squire", top)
+    local squire, cancel = lists[1].buttons[3], lists[1].buttons[2]
+    assert(squire.hasArrow and squire.y == -31 and cancel.y == -47, "Squire comes first")
+    return show(unit, 2, "SQUIRE")
+end
+
+local function find(text)
+    for level = #lists, 1, -1 do
+        for i = 1, lists[level].shown and lists[level].numButtons or 0 do
+            local button = lists[level].buttons[i]
+            if button.label == text then return button, level end
+        end
+    end
+    error("no entry " .. text)
+end
+
+-- Moving the mouse onto an entry, which closes the submenus below its list first.
+local function hover(text)
+    local button, level = find(text)
+    CloseDropDownMenus(level + 1)
+    if button.enter then button.enter(button) end
+    return texts()
 end
 
 local function click(text)
-    for _, info in ipairs(menu) do
-        if info.text == text then return info.func(nil, info.arg1, info.arg2) end
-    end
-    error("no entry " .. text)
+    local button = find(text)
+    button.func(button, button.arg1, button.arg2)
 end
 env.fire("PARTY_MEMBERS_CHANGED")
 env.tick() -- 0.02s: still waiting
@@ -59,7 +86,10 @@ env.server("bot 4 0 Alt")
 env.server("bots end")
 assert(not env.events.events.CHAT_MSG_ADDON, "listens only for a reply")
 
-local CATEGORIES = "Follow Me,Hold Position,Attack,Movement...,Combat...,Activities...,Items and Talents...,Recovery...,Group..."
+local CATEGORIES = "Movement,Follow Me,Hold Position,Fall Back,Run Away,Summon to Me,Formation,Spread Out,"
+    .. "Combat,Attack,Tank Attack,Pull,Max DPS,Focus Heal,Range,Wait Before Attacking...,"
+    .. "Activities,Hunt Nearby,Talk / Turn In Quests,Accept All Quests,Set Hearthstone Here,"
+    .. "More,Items and Talents,Recovery,Group"
 local function sent() return env.sent[#env.sent] end
 
 -- A bot: its categories, each a popup.
@@ -67,32 +97,40 @@ assert(open("party1") == CATEGORIES .. ",Dismiss Bot", texts())
 click("Hold Position")
 assert(sent() == "stay 2")
 open("party1")
-click("Movement...")
-assert(texts() == "Movement,Fall Back,Run Away,Summon to Me,Formation...,Spread Out...", texts())
-click("Formation...")
+hover("Formation")
+-- every option explains itself
+for _, submenu in ipairs({ "Formation", "Spread Out", "Range" }) do
+    hover(submenu)
+    local list, seen = deepest(), {}
+    for i = 1, list.numButtons do
+        local help = list.buttons[i].help
+        assert(help and not seen[help], submenu .. " " .. list.buttons[i].label)
+        seen[help] = true
+    end
+end
+hover("Formation")
 click("Arrow")
 assert(sent() == "formation 2 7")
 assert(open("party2") == "", "not a bot")
 
 open("party1")
-click("Group...")
-assert(texts() == "Group,Ready Check,Rebuff,Leave Group,Reply Channel...", texts())
+hover("Group")
+assert(texts() == "Ready Check,Rebuff,Leave Group,Reply Channel", texts())
 click("Leave Group")
 assert(sent() == "leave 2", "one bot leaves without asking")
 
 -- Mine, as leader: the whole group, asking before the drastic ones.
-assert(open("player") == CATEGORIES .. ",Bots,Add Alt Bot...,Dismiss Bot...")
-click("Recovery...")
+assert(open("player") == CATEGORIES .. ",Bots,Add Alt Bot,Dismiss Bot")
+hover("Recovery")
 click("Die")
 assert(popup.which == "SQUIRE_CONFIRM" and popup.data == "wipe 0")
 open("player")
-click("Items and Talents...")
+hover("Items and Talents")
 assert(not texts():find("Talent Spec"), "specs differ by class")
 
 -- Numbers are asked for.
 open("player")
-click("Combat...")
-click("Range...")
+hover("Range")
 click("Heal")
 assert(popup.data[1] == "range 0 2" and popup.data[2] == 100)
 local dialog = StaticPopupDialogs.SQUIRE_NUMBER
@@ -104,40 +142,64 @@ assert(#env.sent == count, "out of range")
 
 -- Talent specs come from the server.
 open("party1")
-click("Items and Talents...")
-click("Talent Spec...")
-assert(sent() == "specs 2")
+hover("Items and Talents")
+hover("Talent Spec")
+assert(sent() == "specs 2" and texts() == "Loading...")
 env.server("bots end") -- the reply to the request the menu made
 env.server("specs 2")
+hover("Items and Talents")
+hover("Talent Spec")
 env.server("spec 1 arms pve")
 env.server("specs end")
-assert(texts() == "Talent Spec,arms pve", texts())
+assert(texts() == "arms pve", texts())
 click("arms pve")
 assert(sent() == "spec 2 1")
 
 open("player")
-click("Add Alt Bot...")
-assert(texts() == "Add Alt Bot,Alt")
+hover("Add Alt Bot")
+assert(texts() == "Alt")
 click("Alt")
 assert(sent() == "add 4")
 open("player")
-click("Dismiss Bot...")
-assert(texts() == "Dismiss Bot,All in my group,Botty")
+hover("Dismiss Bot")
+assert(texts() == "All in my group,Botty")
 
 -- Targets: everyone, or one bot.
-assert(open("target") == "All Bots,Attack,Tank Attack,Pull,Max DPS,One Bot,Botty...", texts())
+assert(open("target") == "All Bots,Attack,Tank Attack,Pull,Max DPS,One Bot,Botty", texts())
 click("Attack")
 assert(sent() == "attack 0")
-click("Botty...")
+open("target") -- a click closes the menu
+hover("Botty")
 click("Pull")
 assert(sent() == "pull 2")
 units.target = 50 -- a friendly NPC
 assert(open("target") == "All Bots,Talk / Turn In Quests,Accept All Quests,Set Hearthstone Here,"
-    .. "Sell Junk,Sell Unneeded Items,Repair,One Bot,Botty...", texts())
-assert(hover("player", 2, "LOOT_METHOD") == "", "another submenu is left alone")
+    .. "Sell Junk,Sell Unneeded Items,Repair,One Bot,Botty", texts())
+CloseDropDownMenus()
+assert(show("player", 2, "LOOT_METHOD") == "", "another submenu is left alone")
 
 party = 0
-assert(open("player") == "Bots,Add Alt Bot...,Dismiss Bot...", "solo: nobody to command")
+assert(open("player") == "Bots,Add Alt Bot,Dismiss Bot", "solo: nobody to command")
 assert(open("target") == "")
 party, leader = 1, false
 assert(open("player") == "", "not the leader")
+
+-- With ElvUI skinning dropdowns, a new submenu is skinned as it opens.
+leader = true
+local skinned, highlighted = {}, 0
+ElvUI = { { GetModule = function()
+    return { HandleButtonHighlight = function() highlighted = highlighted + 1 end }
+end } }
+DropDownList1MenuBackdrop = { template = "Transparent" }
+for level = 2, 3 do
+    for _, suffix in ipairs({ "Backdrop", "MenuBackdrop" }) do
+        local name = "DropDownList" .. level .. suffix
+        _G[name].SetTemplate = function(_, template) skinned[name] = template end
+        _G[name].template = false
+    end
+end
+open("player")
+local rows = lists[2].numButtons
+assert(skinned.DropDownList2MenuBackdrop == "Transparent" and highlighted == rows)
+hover("Add Alt Bot")
+assert(skinned.DropDownList3MenuBackdrop == "Transparent" and highlighted == rows + 1)

@@ -1,60 +1,54 @@
 SQUIRE MENUS
 ============
 
-  >     opens a submenu
-  ...   opens a popup
+  >     opens a submenu on hover
+  ...   asks for more in a dialog
 
-Every unit menu gets one "Squire >" entry; everything is inside it.
+Every unit menu gets one "Squire >" entry, first below the name; everything is
+inside it.
 
 
-1. ME, AS LEADER  (every bot in the party or raid)
+1. ME, AS LEADER  (every bot in the party or raid)   [Name] = gold heading
+2. A BOT          (that bot only)
 --------------------------------------------------
 
-  +------------------------+
-  | Follow Me              |
-  | Hold Position          |
-  | Attack                 |
-  | Movement...            |
-  | Combat...              |
-  | Activities...          |
-  | Items and Talents...   |
-  | Recovery...            |
-  | Group...               |
-  | Bots                   |
-  |   Add Alt Bot...       |
-  |   Dismiss Bot...       |   (one, or all in my group)
-  +------------------------+
+  +----------------------------+
+  | [Movement]                 |
+  | Follow Me                  |
+  | Hold Position              |
+  | Fall Back                  |
+  | Run Away                   |
+  | Summon to Me               |
+  | Formation >                |
+  | Spread Out >               |
+  | [Combat]                   |
+  | Attack                     |
+  | Tank Attack                |
+  | Pull                       |
+  | Max DPS                    |
+  | Focus Heal >               |
+  | Range >                    |
+  | Wait Before Attacking...   |
+  | [Activities]               |
+  | Hunt Nearby                |
+  | Talk / Turn In Quests      |
+  | Accept All Quests          |
+  | Set Hearthstone Here       |
+  | [More]                     |
+  | Items and Talents >        |
+  | Recovery >                 |
+  | Group >                    |
+  | [Bots]                     |   (my own menu)
+  |   Add Alt Bot >            |
+  |   Dismiss Bot >            |   (one, or all in my group)
+  | Dismiss Bot                |   (a bot's menu, only for bots I added)
+  +----------------------------+
 
   Solo: only the "Bots" section.
 
 
-2. A BOT  (that bot only)
--------------------------
-
-  +------------------------+
-  | Follow Me              |
-  | Hold Position          |
-  | Attack                 |
-  | Movement...            |
-  | Combat...              |
-  | Activities...          |
-  | Items and Talents...   |
-  | Recovery...            |
-  | Group...               |
-  | Dismiss Bot            |   (only for bots I added)
-  +------------------------+
-
-
-THE POPUPS  (menus 1 and 2)
----------------------------
-
-  Movement                  Combat                      Activities
-    Fall Back                 Tank Attack                 Hunt Nearby
-    Run Away                  Pull                        Talk / Turn In Quests
-    Summon to Me              Max DPS                     Accept All Quests
-    Formation...              Focus Heal...               Set Hearthstone Here
-    Spread Out...             Range...
-                              Wait Before Attacking...
+THE SUBMENUS  (menus 1 and 2)
+-----------------------------
 
   Items and Talents         Recovery                    Group
     Maintenance               Release Spirit              Ready Check
@@ -62,7 +56,7 @@ THE POPUPS  (menus 1 and 2)
     Sell Junk                 Eat                         Invite Me        (1)
     Sell Unneeded Items       Drink                       Leave Group      (2)
     Repair                    Die              (3)        Give Me Leader   (4)
-    Talent Spec...   (5)                                  Reply Channel...
+    Talent Spec >    (5)                                  Reply Channel >
 
   (1) a bot that is not in my group
   (2) asks first when it goes to every bot
@@ -83,10 +77,10 @@ THE POPUPS  (menus 1 and 2)
   |   Pull                 |         |   Set Hearthstone Here  |
   |   Max DPS              |         |   Sell Junk             |
   | One Bot                |         |   Sell Unneeded Items   |
-  |   Botty...             |         |   Repair                |
-  |   Healbot...           |         | One Bot                 |
-  +------------------------+         |   Botty...              |
-                                     |   Healbot...            |
-  "Botty..." opens the same          +-------------------------+
+  |   Botty >              |         |   Repair                |
+  |   Healbot >            |         | One Bot                 |
+  +------------------------+         |   Botty >               |
+                                     |   Healbot >             |
+  "Botty >" holds the same          +-------------------------+
   actions for that bot alone.
                                      "All Bots" needs me to lead.
