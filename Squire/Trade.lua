@@ -15,16 +15,16 @@ local closed = {}     -- [bag] = true after its close button, until all bags clo
 local buffers = { { bags = {} }, { bags = {} } }
 local data, incoming  -- the one shown and the one being received, nil when there is none
 
--- Captures: itemId, count, enchantId, randomPropertyId, suffixFactor, offered.
-local ITEM = "^item %d+ %d+ (%d+) (%d+) (%d+) (%-?%d+) (%d+) (%d)"
+-- Captures: itemId, count, enchantId, three gems, randomPropertyId, suffixFactor, offered.
+local ITEM = "^item %d+ %d+ (%d+) (%d+) (%d+) (%d+) (%d+) (%d+) (%-?%d+) (%d+) (%d)"
 
 local function Send(message)
     SendAddonMessage("SQUIRE", message, "WHISPER", UnitName("player"))
 end
 
 local function ItemString(message)
-    local id, _, enchant, random, factor = strmatch(message, ITEM)
-    return format("item:%s:%s:0:0:0:0:%s:%s", id, enchant, random, factor)
+    local id, _, enchant, gem1, gem2, gem3, random, factor = strmatch(message, ITEM)
+    return format("item:%s:%s:%s:%s:%s:0:%s:%s", id, enchant, gem1, gem2, gem3, random, factor)
 end
 
 local Layout
@@ -46,10 +46,22 @@ local function ItemButton_OnClick(self, button)
     end
 end
 
+-- A link's tooltip shows how a fresh copy binds, even when this one is already bound.
+local function ShowSoulbound()
+    for i = 2, 8 do
+        local line = _G["GameTooltipTextLeft" .. i]
+        local text = line and line:GetText()
+        if text == ITEM_BIND_ON_EQUIP or text == ITEM_BIND_ON_USE or text == ITEM_BIND_ON_PICKUP then
+            return line:SetText(ITEM_SOULBOUND)
+        end
+    end
+end
+
 local function ItemButton_OnEnter(self)
     if not self.item then return end
     GameTooltip:SetOwner(self, "ANCHOR_LEFT")
     GameTooltip:SetHyperlink(ItemString(self.item))
+    if strmatch(self.item, " 1$") then ShowSoulbound() end
     GameTooltip:AddLine(HINT, 0, 1, 0)
     GameTooltip:Show()
 end
@@ -222,7 +234,7 @@ local function SetItem(button, item)
     if button.item == item then return end
     button.item = item
     local id, count, offered, _
-    if item then id, count, _, _, _, offered = strmatch(item, ITEM) end
+    if item then id, count, _, _, _, _, _, _, offered = strmatch(item, ITEM) end
     SetItemButtonTexture(button, id and GetItemIcon(tonumber(id)))
     SetItemButtonCount(button, tonumber(count) or 0)
     SetItemButtonDesaturated(button, offered == "1", 0.5, 0.5, 0.5)

@@ -16,7 +16,7 @@ local function snapshot(offered)
     for bag = 0, 4 do
         if bag > 0 then messages[#messages + 1] = "bag " .. bag .. " 36 4500" end
         for slot = 1, bag == 0 and 16 or 36 do
-            messages[#messages + 1] = format("item %d %d %d 20 0 -14 7 %d 0",
+            messages[#messages + 1] = format("item %d %d %d 20 0 0 0 0 -14 7 %d 0",
                 bag, slot, 6000 + bag * 100 + slot, (bag == 1 and slot == 1) and offered or 0)
         end
     end

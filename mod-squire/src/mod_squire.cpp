@@ -60,8 +60,10 @@ void SendInventory(Player* player, Player* bot)
             if (!item)
                 continue;
 
-            Send(player, Acore::StringFormat("item {} {} {} {} {} {} {} {} {}", bag, slot, item->GetEntry(),
-                item->GetCount(), item->GetEnchantmentId(PERM_ENCHANTMENT_SLOT), item->GetItemRandomPropertyId(),
+            Send(player, Acore::StringFormat("item {} {} {} {} {} {} {} {} {} {} {} {}", bag, slot, item->GetEntry(),
+                item->GetCount(), item->GetEnchantmentId(PERM_ENCHANTMENT_SLOT),
+                item->GetEnchantmentId(SOCK_ENCHANTMENT_SLOT), item->GetEnchantmentId(SOCK_ENCHANTMENT_SLOT_2),
+                item->GetEnchantmentId(SOCK_ENCHANTMENT_SLOT_3), item->GetItemRandomPropertyId(),
                 item->GetItemSuffixFactor(), uint32(trade && trade->HasItem(item->GetGUID())),
                 uint32(item->IsSoulBound())));
         }
