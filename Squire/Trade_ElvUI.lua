@@ -47,7 +47,8 @@ local function CreateWindow()
     click:SetScript("OnLeave", GameTooltip_Hide)
     click:SetScript("OnClick", function() StaticPopup_Show("SQUIRE_TRADE_GOLD", UnitName("NPC")) end)
 
-    frame.bags = {}
+    frame.bags, frame.counts = {}, {}
+    frame:Hide()
     return frame
 end
 
@@ -88,13 +89,54 @@ end
 
 -- Colours the border from this quality up: ElvUI's window and its Blizzard skin differ.
 local function BorderColor(button, lowest)
+    if button.bordered == button.item then return end
     local quality
     if button.item then quality = select(3, GetItemInfo(ns.ItemString(button.item))) end
+    -- Ask again next time while the client has not cached the item.
+    button.bordered = (quality or not button.item) and button.item
     if quality and quality >= lowest then
         button:SetBackdropBorderColor(GetItemQualityColor(quality))
     else
         button:SetBackdropBorderColor(unpack(E.media.bordercolor))
     end
+end
+
+-- Placing and colouring every slot is costly, so only on opening and when the grid changes.
+local function Place(size, width, reverse)
+    local spacing = E.Border * 2
+    local step = size + spacing
+    local columns = math.floor(width / step)
+    -- ElvUI's "reverse slots": the first slot is bottom right and the grid fills leftwards and up.
+    local corner, direction = reverse and "BOTTOMRIGHT" or "TOPLEFT", reverse and -1 or 1
+
+    local total = 0
+    for bag = 0, 4 do
+        local info = data.bags[bag]
+        local count = info and info.size or 0
+        local frame = Bag(bag)
+        window.counts[bag] = count
+        for slot = 1, count do
+            local button = frame.buttons[slot] or CreateButton(frame, slot)
+            button:Size(size)
+            button:ClearAllPoints()
+            button:Point(corner, window.holder, corner,
+                direction * (total % columns * step), -direction * math.floor(total / columns) * step)
+            Tint(button, 0.2)
+            button.bordered = nil
+            button:SetBackdropBorderColor(unpack(E.media.bordercolor))
+            button:Show()
+            total = total + 1
+        end
+        for slot = count + 1, #frame.buttons do frame.buttons[slot]:Hide() end
+    end
+
+    window.holder:Width(step * columns - spacing)
+    window:SetWidth(width)
+    window:SetHeight(math.ceil(total / columns) * step - spacing + TOP + BOTTOM)
+    window:ClearAllPoints()
+    window:Point("BOTTOMRIGHT", B.BagFrame, "BOTTOMLEFT", -GAP, 0)
+    Tint(window, 0.12)
+    window.size, window.width, window.reverse = size, width, reverse
 end
 
 local function Render()
@@ -104,44 +146,32 @@ local function Render()
     end
     window = window or CreateWindow()
 
-    local size, spacing, width = B.db.bagSize, E.Border * 2, B.db.bagWidth
-    local step = size + spacing
-    local columns = math.floor(width / step)
-    -- ElvUI's "reverse slots": the first slot is bottom right and the grid fills leftwards and up.
-    local reverse = B.db.reverseSlots
-    local corner, direction = reverse and "BOTTOMRIGHT" or "TOPLEFT", reverse and -1 or 1
-
-    local total = 0
+    local size, width, reverse = B.db.bagSize, B.db.bagWidth, B.db.reverseSlots
+    local opening = not window:IsShown()
+    local moved = opening or window.size ~= size or window.width ~= width or window.reverse ~= reverse
     for bag = 0, 4 do
         local info = data.bags[bag]
-        local count = info and info.size or 0
-        local frame = Bag(bag)
-        for slot = 1, count do
-            local button = frame.buttons[slot] or CreateButton(frame, slot)
-            button:Size(size)
-            button:ClearAllPoints()
-            button:Point(corner, window.holder, corner,
-                direction * (total % columns * step), -direction * math.floor(total / columns) * step)
+        if window.counts[bag] ~= (info and info.size or 0) then moved = true end
+    end
+    if moved then Place(size, width, reverse) end
+
+    local lowest = E.db.bags.qualityColors and 2 or math.huge
+    for bag = 0, 4 do
+        local info = data.bags[bag]
+        for slot = 1, info and info.size or 0 do
+            local button = window.bags[bag].buttons[slot]
             ns.SetItem(button, info[slot])
-            Tint(button, 0.2)
-            BorderColor(button, E.db.bags.qualityColors and 2 or math.huge)
-            button:Show()
-            total = total + 1
+            BorderColor(button, lowest)
         end
-        for slot = count + 1, #frame.buttons do frame.buttons[slot]:Hide() end
     end
 
-    window:SetWidth(width)
-    window:SetHeight(math.ceil(total / columns) * step - spacing + TOP + BOTTOM)
-    window.holder:Width(step * columns - spacing)
-    window:ClearAllPoints()
-    window:Point("BOTTOMRIGHT", B.BagFrame, "BOTTOMLEFT", -GAP, 0)
-    Tint(window, 0.12)
-    window:SetFrameStrata(B.BagFrame:GetFrameStrata())
-    window.money:SetText(E:FormatMoney(data.money, E.db.bags.moneyFormat, not E.db.bags.moneyCoins))
-    local opening = not window:IsShown()
-    window:Show()
+    if opening or window.copper ~= data.money then
+        window.copper = data.money
+        window.money:SetText(E:FormatMoney(data.money, E.db.bags.moneyFormat, not E.db.bags.moneyCoins))
+    end
     if opening then
+        window:SetFrameStrata(B.BagFrame:GetFrameStrata())
+        window:Show()
         window:SetFrameLevel(B.BagFrame:GetFrameLevel())
         window:Raise()  -- takes the buttons' levels with it
     end
@@ -175,14 +205,21 @@ function ns.SkinBag(frame, bag, info)
     end
     if not frame.backdrop then CreateSkin(frame) end
 
-    for _, texture in pairs(frame.background) do texture:Hide() end
-    Tint(frame.backdrop, 0.12)
-    frame.backdrop:SetBackdropBorderColor(unpack(ns.TINT))
-    if bag == 0 then
-        frame.title:SetText(BACKPACK_TOOLTIP)
-        frame.icon:SetTexture("Interface\\Buttons\\Button-Backpack-Up")
-    else
-        frame.icon:SetTexture(GetItemIcon(info.itemId))
+    -- Trade.lua names the backpack after the bot on every snapshot.
+    if bag == 0 then frame.title:SetText(BACKPACK_TOOLTIP) end
+
+    local icon = bag == 0 and "Interface\\Buttons\\Button-Backpack-Up" or GetItemIcon(info.itemId)
+    if frame.iconFile ~= icon then
+        frame.iconFile = icon
+        frame.icon:SetTexture(icon)
+    end
+
+    -- Trade.lua redraws Blizzard's art only when the size changes.
+    if frame.skinnedSize ~= info.size then
+        frame.skinnedSize = info.size
+        for _, texture in pairs(frame.background) do texture:Hide() end
+        Tint(frame.backdrop, 0.12)
+        frame.backdrop:SetBackdropBorderColor(unpack(ns.TINT))
     end
 
     for slot = 1, info.size do
@@ -190,8 +227,8 @@ function ns.SkinBag(frame, bag, info)
         if not button.skinned then
             button.skinned = true
             SkinButton(button, "Default")
+            Tint(button, 0.2)
         end
-        Tint(button, 0.2)
         BorderColor(button, 0)
     end
 end

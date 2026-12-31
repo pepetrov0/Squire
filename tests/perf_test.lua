@@ -2,8 +2,12 @@
 -- Measures Squire/Trade.lua on the largest inventory (16 slots and four 36 slot bags, all full)
 -- and fails when a budget is exceeded. Frames are stubs: this counts the addon's Lua memory,
 -- its client API calls and its Lua time, not the client's rendering.
+-- Without an argument it runs the Blizzard frames, then both ElvUI modes.
 local env = dofile("tests/stubs.lua")
-env.load(arg[1])
+local mode = arg[1]
+if mode then env.loadElvUI(mode == "elvui-window") else env.load() end
+print("== " .. (mode or "blizzard"))
+io.stdout:flush()
 local fire, server, tick = env.fire, env.server, env.tick
 
 -- Built up front: the client creates message strings, not the addon.
@@ -98,5 +102,12 @@ local before = used()
 for _ = 1, 200 do trade() end
 env.sent = {}
 check("growth over 200 trades", used() - before, 1, "KB")
+
+if not mode then
+    io.stdout:flush()
+    for _, other in ipairs({ "elvui-window", "elvui-skin" }) do
+        if os.execute(arg[-1] .. " " .. arg[0] .. " " .. other) ~= 0 then failed = true end
+    end
+end
 
 os.exit(failed and 1 or 0)

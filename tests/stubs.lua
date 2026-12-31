@@ -91,4 +91,38 @@ function env.tick()
     end
 end
 
+-- Loads the addon with ElvUI present: its all-in-one bags, or only its skin for Blizzard's.
+function env.loadElvUI(allInOne)
+    local create = CreateFrame
+    CreateFrame = function(kind, name, parent, template)
+        local frame = create(kind, name, parent)
+        frame.CreateBackdrop = function(self) self.backdrop = create() end
+        if template == "ItemButtonTemplate" then -- the client's template creates these
+            _G[name .. "IconTexture"], _G[name .. "Count"] = create(), create()
+        end
+        return frame
+    end
+    local B = { Initialized = allInOne, BagFrame = create("Frame"),
+        db = { bagSize = 34, bagWidth = 360, reverseSlots = true } }
+    local skins = { HandleCloseButton = nop }
+    local E = { Border = 1, UIParent = UIParent, TexCoords = { 0, 1, 0, 1 }, Libs = { LSM = { Fetch = nop } },
+        media = { backdropfadecolor = { 0, 0, 0, 0.8 }, bordercolor = { 0, 0, 0 } },
+        private = { bags = { enable = allInOne }, skins = { blizzard = { enable = true, bags = true } } },
+        db = { bags = { countFontColor = { r = 1, g = 1, b = 1 }, qualityColors = true } },
+        FormatMoney = function(_, money) return money .. "c" end,
+        GetModule = function(_, name) return name == "Bags" and B or skins end }
+    ElvUI, BACKPACK_TOOLTIP = { E }, "Backpack"
+    -- A cached item; without a quality the border is looked up again on every snapshot.
+    GetItemInfo = counted(function() return "Item", "link", 2 end)
+    GetItemQualityColor = counted(function() return 0, 1, 0 end)
+
+    local ns = {}
+    assert(loadfile("Squire/Trade.lua"))("Squire", ns)
+    assert(loadfile("Squire/Trade_ElvUI.lua"))("Squire", ns)
+    for _, frame in ipairs(env.frames) do
+        if frame.scripts.OnEvent then env.events = frame end
+    end
+    return E, B
+end
+
 return env

@@ -1,7 +1,6 @@
 -- Run from the repo root: lua5.1 tests/trade_test.lua
 -- Drives Squire/Trade.lua through trades.
 local env = dofile("tests/stubs.lua")
-local nop = function() end
 env.load()
 local fire, server, tick, sent = env.fire, env.server, env.tick, env.sent
 
@@ -60,36 +59,16 @@ snapshot("money 5", "bag 0 16 0")
 assert(SquireBag0.shown and not SquireBag1.shown, "bag left")
 fire("TRADE_CLOSED")
 -- With ElvUI's bags on, one window in its column count replaces the Blizzard-style frames.
-local ns = {}
-assert(loadfile("Squire/Trade.lua"))("Squire", ns)
-for _, frame in ipairs(env.frames) do
-    if frame.scripts.OnEvent then env.events = frame end
-end
-local B = { db = { bagSize = 34, bagWidth = 360, reverseSlots = true }, BagFrame = CreateFrame("Frame") }
-local E = { Border = 1, UIParent = UIParent, TexCoords = { 0, 1, 0, 1 }, Libs = { LSM = { Fetch = nop } },
-    media = { backdropfadecolor = { 0, 0, 0, 0.8 }, bordercolor = { 0, 0, 0 } },
-    private = { bags = { enable = true }, skins = { blizzard = { enable = true, bags = true } } },
-    db = { bags = { countFontColor = { r = 1, g = 1, b = 1 } } },
-    FormatMoney = function(_, money) return money .. "c" end,
-    GetModule = function(_, name) return name == "Bags" and B or { HandleCloseButton = function() end } end }
-B.Initialized, ElvUI = true, { E }
-BACKPACK_TOOLTIP = "Backpack"
-local create = CreateFrame
-CreateFrame = function(kind, name, parent, template)
-    local frame = create(kind, name, parent)
-    frame.CreateBackdrop = function(self) self.backdrop = create() end
-    if template == "ItemButtonTemplate" then -- the client's template creates these
-        _G[name .. "IconTexture"], _G[name .. "Count"] = create(), create()
-    end
-    return frame
-end
-assert(loadfile("Squire/Trade_ElvUI.lua"))("Squire", ns)
+local E, B = env.loadElvUI(true)
 fire("TRADE_SHOW")
 snapshot("money 5", "bag 0 16 0", "bag 1 8 4500", "item 1 2 6948 3 0 0 0 0")
 assert(SquireElvBags.shown and SquireElvBags.height == 36 * 3 - 2 + 58, "24 slots in 10 columns")
 assert(SquireElvBag1Item2.count == 3)
 SquireElvBag1Item2.scripts.OnClick(SquireElvBag1Item2, "RightButton")
 assert(sent[#sent] == "item 1 2", sent[#sent])
+snapshot("money 5", "bag 0 16 0", "bag 1 36 4500")
+assert(SquireElvBags.height == 36 * 6 - 2 + 58 and SquireElvBag1Item36.shown, "bigger bag")
+assert(not SquireElvBag1Item2.item, "item left")
 fire("TRADE_CLOSED")
 assert(not SquireElvBags.shown)
 
