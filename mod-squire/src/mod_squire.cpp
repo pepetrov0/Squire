@@ -1,13 +1,20 @@
 #include "Bag.h"
+#include "CharacterCache.h"
 #include "Chat.h"
+#include "DatabaseEnv.h"
+#include "Group.h"
+#include "ObjectAccessor.h"
 #include "Player.h"
 #include "PlayerbotAI.h"
+#include "PlayerbotAIConfig.h"
 #include "PlayerbotMgr.h"
 #include "ScriptMgr.h"
 #include "StringFormat.h"
 #include "TradeData.h"
 #include "WorldSession.h"
+#include <map>
 #include <sstream>
+#include <vector>
 
 namespace
 {
@@ -105,20 +112,235 @@ void ToggleItem(Player* bot, uint32 bag, uint32 slot)
     bot->GetSession()->HandleSetTradeItemOpcode(packet);
 }
 
+// The bot's AI if it is a bot the player may fully command, else nullptr.
+PlayerbotAI* CommandableAI(Player* player, Player* bot)
+{
+    PlayerbotAI* botAI = bot ? PlayerbotsMgr::instance().GetPlayerbotAI(bot) : nullptr;
+    return botAI && botAI->GetSecurity()->CheckLevelFor(PLAYERBOT_SECURITY_ALLOW_ALL, true, player) ? botAI : nullptr;
+}
+
+// The group's bots, the bots the player added, and the player's offline characters.
+void SendBots(Player* player, PlayerbotMgr* mgr)
+{
+    std::map<ObjectGuid, std::pair<uint32, std::string>> bots; // flags, name
+
+    if (Group* group = player->GetGroup())
+        for (auto const& member : group->GetMemberSlots())
+        {
+            Player* bot = ObjectAccessor::FindPlayer(member.guid);
+            if (CommandableAI(player, bot))
+                bots[member.guid] = {1, bot->GetName()};
+        }
+
+    for (auto it = mgr->GetPlayerBotsBegin(); it != mgr->GetPlayerBotsEnd(); ++it)
+    {
+        auto& entry = bots[it->first];
+        entry.first |= CommandableAI(player, it->second) ? 3 : 2;
+        entry.second = it->second->GetName();
+    }
+
+    if (sPlayerbotAIConfig.AllowAccountBots)
+        if (QueryResult result = CharacterDatabase.Query("SELECT guid, name FROM characters WHERE account = {}",
+                player->GetSession()->GetAccountId()))
+            do
+            {
+                Field* fields = result->Fetch();
+                ObjectGuid const guid = ObjectGuid::Create<HighGuid::Player>(fields[0].Get<uint32>());
+                if (!ObjectAccessor::FindConnectedPlayer(guid))
+                    bots[guid] = {0, fields[1].Get<std::string>()};
+            } while (result->NextRow());
+
+    Send(player, "bots");
+    for (auto const& [guid, bot] : bots)
+        Send(player, Acore::StringFormat("bot {} {} {}", guid.GetCounter(), bot.first, bot.second));
+    Send(player, "bots end");
+}
+
+// Queued as if the player had whispered it, so playerbots applies its own rules.
+void Command(Player* player, Player* bot, std::string const& command)
+{
+    if (PlayerbotAI* botAI = CommandableAI(player, bot))
+        botAI->HandleCommand(CHAT_MSG_WHISPER, sPlayerbotAIConfig.CommandPrefix + command, player);
+}
+
+// The playerbots command behind each verb that takes no argument.
+std::map<std::string, std::string> const COMMANDS = {
+    {"follow", "follow"}, {"stay", "stay"}, {"flee", "flee"}, {"runaway", "runaway"}, {"summon", "summon"},
+    {"attack", "attack"}, {"tankattack", "tank attack"}, {"pull", "pull"}, {"maxdps", "max dps"},
+    {"grind", "grind"}, {"home", "home"}, {"talk", "talk"}, {"accept", "accept *"},
+    {"sellgray", "s gray"}, {"sellvendor", "s vendor"}, {"repair", "repair"},
+    {"maintenance", "maintenance"}, {"upgrade", "equip upgrade"},
+    {"release", "release"}, {"revive", "revive"}, {"eat", "eat"}, {"drink", "drink"}, {"wipe", "wipe"},
+    {"ready", "ready"}, {"rebuff", "rebuff"}, {"invite", "invite"}, {"leave", "leave"}, {"giveleader", "give leader"},
+};
+
+// Verbs whose argument picks one of these, counting from 1.
+std::map<std::string, std::vector<std::string>> const CHOICES = {
+    {"formation", {"chaos", "near", "queue", "circle", "line", "shield", "arrow", "melee", "far"}},
+    {"disperse", {"enable", "disable", "increase", "decrease"}},
+    {"chat", {"whisper", "party", "guild", "raid"}},
+};
+
+std::vector<std::string> const RANGES = {"spell", "heal", "shoot", "flee"};
+
+// The playerbots commands a request stands for, none if it is not a valid one.
+std::vector<std::string> Commands(Player* player, std::string const& verb, std::istringstream& in)
+{
+    if (auto const it = COMMANDS.find(verb); it != COMMANDS.end())
+        return {it->second};
+
+    uint32 value = 0;
+    if (!(in >> value))
+        return {};
+
+    if (auto const it = CHOICES.find(verb); it != CHOICES.end())
+    {
+        if (value < 1 || value > it->second.size())
+            return {};
+
+        return {verb + " " + it->second[value - 1]};
+    }
+
+    if (verb == "range")
+    {
+        uint32 yards = 0;
+        if (value < 1 || value > RANGES.size() || !(in >> yards) || yards > 100)
+            return {};
+
+        return {"range " + RANGES[value - 1] + " " + std::to_string(yards)};
+    }
+
+    if (verb == "waitattack" && value <= 99)
+        // The time only counts while the strategy is on.
+        return {"wait for attack time " + std::to_string(value),
+            value ? "co +wait for attack" : "co -wait for attack"};
+
+    if (verb == "focus")
+    {
+        if (!value)
+            return {"focus heal clear"};
+
+        ObjectGuid const guid = ObjectGuid::Create<HighGuid::Player>(value);
+        std::string name;
+        Group* group = player->GetGroup();
+        if (group && group->IsMember(guid) && sCharacterCache->GetCharacterNameByGuid(guid, name))
+            return {"focus heal +" + name};
+    }
+
+    return {};
+}
+
+// The premade talent specs of the bot's class, numbered from 1.
+std::vector<std::string> Specs(Player* bot)
+{
+    std::vector<std::string> specs;
+    for (uint32 i = 0; i < MAX_SPECNO && !sPlayerbotAIConfig.PremadeSpecName[bot->getClass()][i].empty(); ++i)
+        specs.push_back(sPlayerbotAIConfig.PremadeSpecName[bot->getClass()][i]);
+
+    return specs;
+}
+
+void HandleSpec(Player* player, std::string const& verb, std::istringstream& in)
+{
+    uint32 guid = 0, spec = 0;
+    if (!(in >> guid))
+        return;
+
+    Player* bot = ObjectAccessor::FindPlayer(ObjectGuid::Create<HighGuid::Player>(guid));
+    if (!CommandableAI(player, bot))
+        return;
+
+    std::vector<std::string> const specs = Specs(bot);
+    if (verb == "specs")
+    {
+        Send(player, "specs " + std::to_string(guid));
+        for (std::size_t i = 0; i < specs.size(); ++i)
+            Send(player, Acore::StringFormat("spec {} {}", i + 1, specs[i]));
+        Send(player, "specs end");
+    }
+    else if (in >> spec && spec >= 1 && spec <= specs.size())
+        Command(player, bot, "talents spec " + specs[spec - 1]);
+}
+
+// Logs out every bot the player added that is in their group.
+void RemoveGroupBots(Player* player, PlayerbotMgr* mgr)
+{
+    Group* group = player->GetGroup();
+    if (!group)
+        return;
+
+    std::vector<ObjectGuid> guids; // collected first: removing changes the map
+    for (auto it = mgr->GetPlayerBotsBegin(); it != mgr->GetPlayerBotsEnd(); ++it)
+        if (group->IsMember(it->first))
+            guids.push_back(it->first);
+
+    for (ObjectGuid const& guid : guids)
+        mgr->LogoutPlayerBot(guid);
+}
+
+// guid 0 means every bot in the group, which only its leader may ask for.
+void CommandBots(Player* player, uint32 guid, std::string const& command)
+{
+    if (guid)
+    {
+        Command(player, ObjectAccessor::FindPlayer(ObjectGuid::Create<HighGuid::Player>(guid)), command);
+        return;
+    }
+
+    Group* group = player->GetGroup();
+    if (!group || !group->IsLeader(player->GetGUID()))
+        return;
+
+    for (auto const& member : group->GetMemberSlots())
+        if (member.guid != player->GetGUID())
+            Command(player, ObjectAccessor::FindPlayer(member.guid), command);
+}
+
 void Handle(Player* player, std::string const& request)
 {
-    // The only bot a request can reach is the one the sender is trading with.
-    Player* bot = player->GetTrader();
-    if (!bot)
-        return;
-
-    PlayerbotAI* botAI = PlayerbotsMgr::instance().GetPlayerbotAI(bot);
-    if (!botAI || !botAI->GetSecurity()->CheckLevelFor(PLAYERBOT_SECURITY_ALLOW_ALL, true, player))
-        return;
-
     std::istringstream in(request);
     std::string verb;
     in >> verb;
+
+    if (verb == "specs" || verb == "spec")
+    {
+        HandleSpec(player, verb, in);
+        return;
+    }
+
+    if (COMMANDS.count(verb) || CHOICES.count(verb) || verb == "range" || verb == "waitattack" || verb == "focus")
+    {
+        uint32 guid = 0;
+        if (in >> guid)
+            for (std::string const& command : Commands(player, verb, in))
+                CommandBots(player, guid, command);
+        return;
+    }
+
+    if (verb == "bots" || verb == "add" || verb == "remove")
+    {
+        PlayerbotMgr* mgr = PlayerbotsMgr::instance().GetPlayerbotMgr(player);
+        if (!sPlayerbotAIConfig.Enabled || !mgr)
+            return;
+
+        uint32 guid = 0;
+        if (verb == "bots")
+            SendBots(player, mgr);
+        else if (!(in >> guid))
+            return;
+        else if (!guid && verb == "remove")
+            RemoveGroupBots(player, mgr);
+        else if (guid)
+            // Playerbots checks that the player may add or remove this character.
+            mgr->ProcessBotCommand(verb, ObjectGuid::Create<HighGuid::Player>(guid), player->GetGUID(),
+                player->CanBeGameMaster(), player->GetSession()->GetAccountId(), player->GetGuildId());
+        return;
+    }
+
+    // The rest acts on the trade partner only.
+    Player* bot = player->GetTrader();
+    if (!CommandableAI(player, bot))
+        return;
 
     if (verb == "inv")
         SendInventory(player, bot);

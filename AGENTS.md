@@ -10,7 +10,7 @@ Squire is a WoW addon plus an AzerothCore module that brings [mod-playerbots](ht
 | `mod-squire/` | AzerothCore server module (C++) |
 | `docs/` | Project docs |
 
-Test the addon from the repo root with `lua5.1 tests/trade_test.lua` and `lua5.1 tests/perf_test.lua` (memory and CPU budgets). The module has no tests; it compiles as part of the AzerothCore build.
+Test the addon from the repo root with `lua5.1 tests/trade_test.lua`, `lua5.1 tests/menu_test.lua` and `lua5.1 tests/perf_test.lua` (memory and CPU budgets). The module has no tests; it compiles as part of the AzerothCore build.
 
 Deploy by copying, never symlinking:
 

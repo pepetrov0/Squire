@@ -15,8 +15,10 @@ Squire is a World of Warcraft addon paired with an AzerothCore module. It brings
 
 ## Features
 
-Squire is at an early stage, and currently covers **trading with bots**:
+Squire is at an early stage, and currently covers **bot menus** and **trading with bots**:
 
+- **Command bots from the Squire submenu of the right-click menu:** movement, combat, quests, selling and repairing, talents, recovery and group actions. A bot's menu commands that bot, your own commands the whole group when you lead it, and a target's sends all bots or one at it. See [menus](docs/menus.txt).
+- **Add and dismiss alt bots** from your own menu.
 - **See the bot's bags** next to your own while the trade window is open.
 - **Move items with a right-click**, into or out of the trade. Soulbound items go to the "will not be traded" slot.
 - **Ask for gold** by right-clicking the bot's money and entering an amount.
@@ -55,6 +57,8 @@ You need a working AzerothCore server with [mod-playerbots](https://github.com/m
 
 ## Usage
 
+Right-click a bot's portrait to command it, or your own to command all of them or add an alt. To trade:
+
 1. Open a trade with one of your bots.
 2. Open your bags. The bot's bags appear beside them.
 3. Right-click an item to add it to the trade, and right-click it again to take it back.
@@ -68,7 +72,8 @@ You need a working AzerothCore server with [mod-playerbots](https://github.com/m
 The addon tests run outside the game with Lua 5.1, from the repository root:
 
 ```sh
-lua5.1 tests/trade_test.lua   # behaviour
+lua5.1 tests/trade_test.lua   # trading
+lua5.1 tests/menu_test.lua    # unit menus
 lua5.1 tests/perf_test.lua    # memory and CPU budgets
 ```
 

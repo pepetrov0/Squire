@@ -2,7 +2,7 @@
 
 How the addon (`Squire/`) and the module (`mod-squire/`) talk. **Any change to a message, its fields or its rules must update this file in the same change.**
 
-Code: `Squire/Trade.lua` (`Send`, `OnMessage`) and `mod-squire/src/mod_squire.cpp` (`Handle`, `SendInventory`).
+Code: `Squire/Trade.lua` (`Send`, `OnMessage`), `Squire/Menu.lua` and `mod-squire/src/mod_squire.cpp` (`Handle`, `SendInventory`, `SendBots`, `Commands`).
 
 ## Transport
 
@@ -20,17 +20,46 @@ Addon messages only, never visible chat. The prefix is `SQUIRE`. A message trave
 
 ## Payload format
 
-A verb, then space-separated decimal integers. No message carries names, links or free text.
+A verb, then space-separated decimal integers. The only text is the name that ends a `bot` or `spec` message.
 
 ## Which bot
 
-No message names a bot. The module always means **the player's current trade partner**. A request is dropped without a reply unless:
+The trade messages (`inv`, `item`, `gold`) name no bot. The module always means **the player's current trade partner**. Such a request is dropped without a reply unless:
 
 1. the player is in a trade,
 2. the partner is a playerbot, and
 3. playerbots security grants the player `PLAYERBOT_SECURITY_ALLOW_ALL` on it.
 
 Invalid or out-of-range requests are also dropped silently. There are no error messages.
+
+## Bot commands and roster
+
+These work outside a trade. `guid` is the low part of a character's GUID.
+
+| Payload | Effect |
+|---------|--------|
+| `bots` | Reply with the roster. |
+| `<command> <guid>` | Give that bot a playerbots command, as if whispered. See the table below. |
+| `formation <guid> <n>`, `disperse <guid> <n>`, `chat <guid> <n>` | The same with choice `n`, counting from 1. |
+| `range <guid> <type> <yards>` | `range <name> <yards>`; `type` 1 to 4 is spell, heal, shoot, flee. `yards` up to 100, `0` is the default. |
+| `waitattack <guid> <seconds>` | `wait for attack time <seconds>` (up to 99), then `co +wait for attack`, or `co -wait for attack` for `0`. |
+| `focus <guid> <target>` | `focus heal +<name>` for that group member, or `focus heal clear` for `0`. |
+| `specs <guid>` | Reply with `specs <guid>`, a `spec <n> <name>` for each premade spec of the bot's class, and `specs end`. |
+| `spec <guid> <n>` | `talents spec <name>` of that spec. |
+| `add <guid>` | Same as `.playerbots bot add`; playerbots checks that the player may add the character. |
+| `remove <guid>` | Same as `.playerbots bot remove`; only bots the player added. `0` means every added bot in the player's group. |
+
+`guid` `0` in the command rows means every bot in the group and is ignored unless the player leads it. Each bot needs `PLAYERBOT_SECURITY_ALLOW_ALL`. Invalid numbers are dropped.
+
+Choices: `formation` chaos, near, queue, circle, line, shield, arrow, melee, far; `disperse` enable, disable, increase, decrease; `chat` whisper, party, guild, raid.
+
+Commands without an argument, where the playerbots command differs from the verb: `tankattack` (tank attack), `maxdps` (max dps), `accept` (accept *), `sellgray` (s gray), `sellvendor` (s vendor), `upgrade` (equip upgrade), `giveleader` (give leader). The others are sent as named: `follow`, `stay`, `flee`, `runaway`, `summon`, `attack`, `pull`, `grind`, `home`, `talk`, `repair`, `maintenance`, `release`, `revive`, `eat`, `drink`, `wipe`, `ready`, `rebuff`, `invite`, `leave`.
+
+The bot answers a command in chat as it normally would.
+
+The roster reply is `bots`, then `bot <guid> <flags> <name>` per character, then `bots end`. `flags` is the sum of `1` (the player may command it: a group member, or a bot they added) and `2` (added by the player). `0` is an offline character on the player's account, listed only if playerbots allows account bots.
+
+The addon asks a second after `PLAYER_ENTERING_WORLD`, `PARTY_MEMBERS_CHANGED` or `RAID_ROSTER_UPDATE`, and when a player's unit menu opens, so a menu shows the last reply. It listens from a `bots` or `specs` request until the reply ends.
 
 ## Numbering
 
