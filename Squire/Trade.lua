@@ -1,6 +1,7 @@
 -- Shows the traded bot's bags next to the player's own.
 -- The frames copy ContainerFrameTemplate's art; inheriting it would reset and taint ContainerFrame1.bags.
 
+local ns = select(2, ...) or {}  -- nil under the tests' dofile
 local TINT = { 0.55, 0.7, 1 }
 local COLUMN_WIDTH, ROW_HEIGHT = 42, 41
 local HINT = "Right-click to trade"
@@ -199,6 +200,16 @@ local function CreateButton(frame, slot)
     return button
 end
 
+local function SetItem(button, item)
+    if button.item == item then return end
+    button.item = item
+    local id, count, offered, _
+    if item then id, count, _, _, _, offered = strmatch(item, ITEM) end
+    SetItemButtonTexture(button, id and GetItemIcon(tonumber(id)))
+    SetItemButtonCount(button, tonumber(count) or 0)
+    SetItemButtonDesaturated(button, offered == "1", 0.5, 0.5, 0.5)
+end
+
 local function Resize(frame, bag, size)
     frame.size = size
     DrawBackground(frame, bag, size)
@@ -239,15 +250,7 @@ local function UpdateBag(bag, info)
     end
 
     for slot = 1, info.size do
-        local button, item = frame.buttons[slot], info[slot]
-        if button.item ~= item then
-            button.item = item
-            local id, count, offered, _
-            if item then id, count, _, _, _, offered = strmatch(item, ITEM) end
-            SetItemButtonTexture(button, id and GetItemIcon(tonumber(id)))
-            SetItemButtonCount(button, tonumber(count) or 0)
-            SetItemButtonDesaturated(button, offered == "1", 0.5, 0.5, 0.5)
-        end
+        SetItem(frame.buttons[slot], info[slot])
     end
 end
 
@@ -286,7 +289,12 @@ function Layout(bagsToggled)
     end
 end
 
+-- What Trade_ElvUI.lua shares with the windows above.
+ns.TINT, ns.CreateButton, ns.SetItem, ns.ItemString, ns.Money_OnEnter = TINT, CreateButton, SetItem, ItemString, Money_OnEnter
+
 local function Refresh()
+    -- True when ElvUI's bags are on: it draws them itself.
+    if ns.RefreshElvUI and ns.RefreshElvUI(data) then return end
     if data then
         for bag, info in pairs(data.bags) do
             if info.size then UpdateBag(bag, info) end
