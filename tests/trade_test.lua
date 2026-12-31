@@ -15,7 +15,7 @@ assert(sent[#sent] == "inv")
 server("money 157579")
 server("bag 0 16 0")
 server("bag 1 36 4500")
-server("item 1 2 6948 1 0 -14 7 1")
+server("item 1 2 6948 1 0 -14 7 1 0")
 server("end")
 
 assert(SquireBag0.shown and SquireBag1.shown)
@@ -50,7 +50,7 @@ assert(not SquireBag1.shown)
 -- The next trade reuses the frames and snapshot tables: nothing from before may show through.
 ContainerFrame1.bags = { "ContainerFrame1" }
 fire("TRADE_SHOW")
-snapshot("money 5", "bag 0 16 0", "bag 1 8 4500", "item 1 2 6948 3 0 0 0 0")
+snapshot("money 5", "bag 0 16 0", "bag 1 8 4500", "item 1 2 6948 3 0 0 0 0 0")
 assert(SquireBag1Item2.count == 3 and not SquireBag1Item2.desaturated)
 assert(SquireBag1Item8.shown and not SquireBag1Item9.shown, "smaller bag")
 snapshot("money 5", "bag 0 16 0", "bag 1 8 4500")
@@ -61,9 +61,15 @@ fire("TRADE_CLOSED")
 -- With ElvUI's bags on, one window in its column count replaces the Blizzard-style frames.
 local E, B = env.loadElvUI(true)
 fire("TRADE_SHOW")
-snapshot("money 5", "bag 0 16 0", "bag 1 8 4500", "item 1 2 6948 3 0 0 0 0")
+snapshot("money 5", "bag 0 16 0", "bag 1 8 4500", "item 1 2 6948 3 0 0 0 0 0")
 assert(SquireElvBags.shown and SquireElvBags.height == 36 * 3 - 2 + 58, "24 slots in 10 columns")
 assert(SquireElvBag1Item2.count == 3)
+local label
+SquireElvBag1Item2.bindType.SetText = function(_, text) label = text end
+for bound, expected in pairs({ [0] = "BoE", [1] = "" }) do
+    snapshot("money 5", "bag 0 16 0", "bag 1 8 4500", "item 1 2 6948 4 0 0 0 0 " .. bound)
+    assert(label == expected, "bind label: " .. tostring(label))
+end
 SquireElvBag1Item2.scripts.OnClick(SquireElvBag1Item2, "RightButton")
 assert(sent[#sent] == "item 1 2", sent[#sent])
 snapshot("money 5", "bag 0 16 0", "bag 1 36 4500")

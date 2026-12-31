@@ -3,7 +3,7 @@
 local ns = select(2, ...)
 if not ElvUI then return end
 
-local E = ElvUI[1]
+local E, L = ElvUI[1], ElvUI[2]
 local B = E:GetModule("Bags")
 local TOP, BOTTOM = 50, 8  -- as ElvUI_ContainerFrame's header and padding
 local GAP = 5              -- between the two windows
@@ -87,6 +87,24 @@ local function CreateButton(frame, slot)
     return button
 end
 
+-- The label ElvUI puts on its own slots. A link's tooltip can't tell that an item is already bound,
+-- so the server says so in the message's last field.
+local function BindText(item)
+    if not strmatch(item, " 0$") then return end
+    local tooltip = E.ScanTooltip
+    tooltip:SetOwner(UIParent, "ANCHOR_NONE")
+    tooltip:SetHyperlink(ns.ItemString(item))
+    tooltip:Show()
+    local text
+    for i = 2, GetCVarBool("colorblindmode") and 8 or 7 do
+        local line = _G["ElvUI_ScanTooltipTextLeft" .. i]:GetText()
+        if line == ITEM_BIND_ON_EQUIP then text = L["BoE"] elseif line == ITEM_BIND_ON_USE then text = L["BoU"] end
+        if text then break end
+    end
+    tooltip:Hide()
+    return text
+end
+
 -- Colours the border from this quality up: ElvUI's window and its Blizzard skin differ.
 local function BorderColor(button, lowest)
     if button.bordered == button.item then return end
@@ -98,6 +116,11 @@ local function BorderColor(button, lowest)
         button:SetBackdropBorderColor(GetItemQualityColor(quality))
     else
         button:SetBackdropBorderColor(unpack(E.media.bordercolor))
+    end
+    if button.bindType then -- only the window's buttons have one
+        local text = B.db.showBindType and quality and quality > 1 and BindText(button.item)
+        button.bindType:SetText(text or "")
+        if text then button.bindType:SetVertexColor(GetItemQualityColor(quality)) end
     end
 end
 
@@ -116,7 +139,14 @@ local function Place(size, width, reverse)
         local frame = Bag(bag)
         window.counts[bag] = count
         for slot = 1, count do
-            local button = frame.buttons[slot] or CreateButton(frame, slot)
+            local button = frame.buttons[slot]
+            if not button then
+                button = CreateButton(frame, slot)
+                button.bindType = button:CreateFontString(nil, "OVERLAY")
+                button.bindType:Point("TOP", 0, -2)
+                button.bindType:FontTemplate(E.Libs.LSM:Fetch("font", E.db.bags.itemLevelFont),
+                    E.db.bags.itemLevelFontSize, E.db.bags.itemLevelFontOutline)
+            end
             button:Size(size)
             button:ClearAllPoints()
             button:Point(corner, window.holder, corner,

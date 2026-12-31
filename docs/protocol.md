@@ -71,7 +71,7 @@ One inventory reply is a sequence, in this order:
 |---------|--------|
 | `money <copper>` | The bot's total money, not the amount offered. |
 | `bag <bag> <size> <bagItemId>` | `bagItemId` is `0` for the backpack. |
-| `item <bag> <slot> <itemId> <count> <enchantId> <randomPropertyId> <suffixFactor> <offered>` | `randomPropertyId` can be negative. `offered` is `1` if the item is in the trade, else `0`. |
+| `item <bag> <slot> <itemId> <count> <enchantId> <randomPropertyId> <suffixFactor> <offered> <bound>` | `randomPropertyId` can be negative. `offered` is `1` if the item is in the trade, else `0`. `bound` is `1` if the item is soulbound, else `0`. |
 | `end` | |
 
 Empty slots are not sent. The addon builds tooltips from `item:<itemId>:<enchantId>:0:0:0:0:<randomPropertyId>:<suffixFactor>`, so gems are not shown.
@@ -96,13 +96,13 @@ The player trades a bot that has 15g 75s 79c and a Hearthstone in its backpack:
 addon  -> inv
 module -> money 157579
 module -> bag 0 16 0
-module -> item 0 1 6948 1 0 0 0 0
+module -> item 0 1 6948 1 0 0 0 0 1
 module -> end
 addon  -> item 0 1
 addon  -> inv                        (after TRADE_TARGET_ITEM_CHANGED)
 module -> money 157579
 module -> bag 0 16 0
-module -> item 0 1 6948 1 0 0 0 1
+module -> item 0 1 6948 1 0 0 0 1 1
 module -> end
 ```
 

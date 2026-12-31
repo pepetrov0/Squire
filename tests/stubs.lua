@@ -104,7 +104,7 @@ function env.loadElvUI(allInOne)
         return frame
     end
     local B = { Initialized = allInOne, BagFrame = create("Frame"),
-        db = { bagSize = 34, bagWidth = 360, reverseSlots = true } }
+        db = { bagSize = 34, bagWidth = 360, reverseSlots = true, showBindType = true } }
     local skins = { HandleCloseButton = nop }
     local E = { Border = 1, UIParent = UIParent, TexCoords = { 0, 1, 0, 1 }, Libs = { LSM = { Fetch = nop } },
         media = { backdropfadecolor = { 0, 0, 0, 0.8 }, bordercolor = { 0, 0, 0 } },
@@ -112,7 +112,12 @@ function env.loadElvUI(allInOne)
         db = { bags = { countFontColor = { r = 1, g = 1, b = 1 }, qualityColors = true } },
         FormatMoney = function(_, money) return money .. "c" end,
         GetModule = function(_, name) return name == "Bags" and B or skins end }
-    ElvUI, BACKPACK_TOOLTIP = { E }, "Backpack"
+    ElvUI, BACKPACK_TOOLTIP = { E, { BoE = "BoE", BoU = "BoU" } }, "Backpack"
+    E.ScanTooltip = create()
+    ITEM_BIND_ON_EQUIP, ITEM_BIND_ON_USE = "Binds when equipped", "Binds when used"
+    GetCVarBool = nop
+    ElvUI_ScanTooltipTextLeft2 = { GetText = counted(function() return ITEM_BIND_ON_EQUIP end) }
+    for i = 3, 8 do _G["ElvUI_ScanTooltipTextLeft" .. i] = { GetText = nop } end
     -- A cached item; without a quality the border is looked up again on every snapshot.
     GetItemInfo = counted(function() return "Item", "link", 2 end)
     GetItemQualityColor = counted(function() return 0, 1, 0 end)
