@@ -27,6 +27,7 @@ local methods = {
     SetHyperlink = counted(function(self, link) self.link = link end),
     SetOwner = counted(function(self) self.line = nil end),
     AddLine = counted(function(self, line) self.line = line end),
+    GetChildren = nop,
 }
 
 local function stub(name, parent)

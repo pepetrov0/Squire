@@ -170,10 +170,10 @@ local function Render()
         window.money:SetText(E:FormatMoney(data.money, E.db.bags.moneyFormat, not E.db.bags.moneyCoins))
     end
     if opening then
-        window:SetFrameStrata(B.BagFrame:GetFrameStrata())
         window:Show()
-        window:SetFrameLevel(B.BagFrame:GetFrameLevel())
-        window:Raise()  -- takes the buttons' levels with it
+        ns.Follow(window, B.BagFrame)
+    elseif moved then
+        ns.Follow(window, window) -- bags or slots made while open
     end
 end
 

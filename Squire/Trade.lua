@@ -90,6 +90,23 @@ local function CreateMoney(frame)
     frame.money = money
 end
 
+-- 3.3.5 can leave children beneath their parent: take the leader's strata and level (one up
+-- if it is the parent) and restack them all. leader == frame restacks in place.
+function ns.Follow(frame, leader)
+    local function Place(f, strata, level)
+        local old, children, offsets = f:GetFrameLevel(), { f:GetChildren() }, {}
+        for i, child in ipairs(children) do -- read before moving anything
+            offsets[i] = child:GetFrameLevel() - old
+            -- backdrops (ElvUI's, or marked .below) belong underneath
+            if child ~= f.backdrop and not child.below then offsets[i] = math.max(offsets[i], 1) end
+        end
+        f:SetFrameStrata(strata)
+        f:SetFrameLevel(level)
+        for i, child in ipairs(children) do Place(child, strata, math.max(level + offsets[i], 0)) end
+    end
+    Place(frame, leader:GetFrameStrata(), leader:GetFrameLevel() + (frame:GetParent() == leader and 1 or 0))
+end
+
 local function CreateBagFrame(bag)
     local name = "SquireBag" .. bag
     local frame = CreateFrame("Frame", name, UIParent)
@@ -233,7 +250,10 @@ end
 -- Only what changed since the last snapshot is touched.
 local function UpdateBag(bag, info)
     local frame = frames[bag] or CreateBagFrame(bag)
-    if frame.size ~= info.size then Resize(frame, bag, info.size) end
+    if frame.size ~= info.size then
+        Resize(frame, bag, info.size)
+        ns.Follow(frame, frame) -- new slots
+    end
 
     if bag == 0 then
         frame.title:SetText(UnitName("NPC"))
@@ -280,10 +300,9 @@ function Layout(bagsToggled)
                 frame:SetPoint("BOTTOMRIGHT", column, "BOTTOMLEFT")
                 column = frame
             end
-            frame:SetFrameStrata(previous:GetFrameStrata())
             local opening = not frame:IsShown()
             frame:Show()
-            if opening or bagsToggled then frame:Raise() end
+            if opening or bagsToggled then ns.Follow(frame, _G[mine[1]]) end
             previous = frame
         elseif frame then
             frame:Hide()
