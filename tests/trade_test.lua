@@ -68,13 +68,16 @@ end
 local B = { db = { bagSize = 34, bagWidth = 360, reverseSlots = true }, BagFrame = CreateFrame("Frame") }
 local E = { Border = 1, UIParent = UIParent, TexCoords = { 0, 1, 0, 1 }, Libs = { LSM = { Fetch = nop } },
     media = { backdropfadecolor = { 0, 0, 0, 0.8 }, bordercolor = { 0, 0, 0 } },
+    private = { bags = { enable = true }, skins = { blizzard = { enable = true, bags = true } } },
     db = { bags = { countFontColor = { r = 1, g = 1, b = 1 } } },
     FormatMoney = function(_, money) return money .. "c" end,
     GetModule = function(_, name) return name == "Bags" and B or { HandleCloseButton = function() end } end }
 B.Initialized, ElvUI = true, { E }
+BACKPACK_TOOLTIP = "Backpack"
 local create = CreateFrame
 CreateFrame = function(kind, name, parent, template)
     local frame = create(kind, name, parent)
+    frame.CreateBackdrop = function(self) self.backdrop = create() end
     if template == "ItemButtonTemplate" then -- the client's template creates these
         _G[name .. "IconTexture"], _G[name .. "Count"] = create(), create()
     end
@@ -89,4 +92,13 @@ SquireElvBag1Item2.scripts.OnClick(SquireElvBag1Item2, "RightButton")
 assert(sent[#sent] == "item 1 2", sent[#sent])
 fire("TRADE_CLOSED")
 assert(not SquireElvBags.shown)
+
+-- With ElvUI's bags off, the Blizzard-style frames get ElvUI's skin instead.
+E.private.bags.enable, B.Initialized = false, nil
+fire("TRADE_SHOW")
+snapshot("money 5", "bag 0 16 0", "bag 1 8 4500")
+assert(not SquireElvBags.shown and SquireBag0.shown and SquireBag1.shown)
+assert(SquireBag0.backdrop and SquireBag1Item1.skinned)
+for _, texture in pairs(SquireBag1.background) do assert(not texture.shown, "Blizzard art left") end
+fire("TRADE_CLOSED")
 print("ok")

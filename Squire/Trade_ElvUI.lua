@@ -1,4 +1,5 @@
--- With ElvUI's bags on, shows the traded bot's bags as one window left of ElvUI's, built like it.
+-- Gives the traded bot's bags ElvUI's look: one window left of ElvUI's when its bags are on,
+-- otherwise Trade.lua's frames with ElvUI's skin for Blizzard's bags.
 local ns = select(2, ...)
 if not ElvUI then return end
 
@@ -63,16 +64,20 @@ local function Bag(bag)
     return frame
 end
 
-local function CreateButton(frame, slot)
-    local button = ns.CreateButton(frame, slot)
+local function SkinButton(button, template)
     button:StyleButton()
-    button:SetTemplate(E.db.bags.transparent and "Transparent", true)
+    button:SetTemplate(template, true)
     button:SetNormalTexture("")
-
-    local name = button:GetName()
-    local icon, count = _G[name .. "IconTexture"], _G[name .. "Count"]
+    local icon = _G[button:GetName() .. "IconTexture"]
     icon:SetInside(button)
     icon:SetTexCoord(unpack(E.TexCoords))
+end
+
+local function CreateButton(frame, slot)
+    local button = ns.CreateButton(frame, slot)
+    SkinButton(button, E.db.bags.transparent and "Transparent")
+
+    local count = _G[button:GetName() .. "Count"]
     count:ClearAllPoints()
     count:SetPoint("BOTTOMRIGHT", -1, 3)
     count:FontTemplate(E.Libs.LSM:Fetch("font", E.db.bags.countFont), E.db.bags.countFontSize, E.db.bags.countFontOutline)
@@ -81,12 +86,11 @@ local function CreateButton(frame, slot)
     return button
 end
 
-local function BorderColor(button)
+-- Colours the border from this quality up: ElvUI's window and its Blizzard skin differ.
+local function BorderColor(button, lowest)
     local quality
-    if button.item and E.db.bags.qualityColors then
-        quality = select(3, GetItemInfo(ns.ItemString(button.item)))
-    end
-    if quality and quality > 1 then
+    if button.item then quality = select(3, GetItemInfo(ns.ItemString(button.item))) end
+    if quality and quality >= lowest then
         button:SetBackdropBorderColor(GetItemQualityColor(quality))
     else
         button:SetBackdropBorderColor(unpack(E.media.bordercolor))
@@ -120,7 +124,7 @@ local function Render()
                 direction * (total % columns * step), -direction * math.floor(total / columns) * step)
             ns.SetItem(button, info[slot])
             Tint(button, 0.2)
-            BorderColor(button)
+            BorderColor(button, E.db.bags.qualityColors and 2 or math.huge)
             button:Show()
             total = total + 1
         end
@@ -140,6 +144,55 @@ local function Render()
     if opening then
         window:SetFrameLevel(B.BagFrame:GetFrameLevel())
         window:Raise()  -- takes the buttons' levels with it
+    end
+end
+
+local function CreateSkin(frame)
+    frame:CreateBackdrop("Transparent")
+    frame.backdrop:Point("TOPLEFT", 9, -4)
+    frame.backdrop:Point("BOTTOMRIGHT", -4, 1)
+    E:GetModule("Skins"):HandleCloseButton(frame.close, frame.backdrop)
+
+    -- A square bag icon in place of the round portrait.
+    frame.portrait:Hide()
+    local holder = CreateFrame("Frame", nil, frame)
+    holder:CreateBackdrop()
+    holder:Size(32)
+    holder:Point("TOPLEFT", 12, -7)
+    frame.icon = holder:CreateTexture()
+    frame.icon:SetAllPoints()
+    frame.icon:SetTexCoord(unpack(E.TexCoords))
+end
+
+local anchorsHooked
+function ns.SkinBag(frame, bag, info)
+    local skins = E.private.skins.blizzard
+    if E.private.bags.enable or not (skins.enable and skins.bags) then return end
+    if not anchorsHooked then
+        anchorsHooked = true
+        -- Hooked this late to run after ElvUI, which moves and rescales my bags in its own hook.
+        hooksecurefunc("updateContainerFrameAnchors", function() ns.Layout(true) end)
+    end
+    if not frame.backdrop then CreateSkin(frame) end
+
+    for _, texture in pairs(frame.background) do texture:Hide() end
+    Tint(frame.backdrop, 0.12)
+    frame.backdrop:SetBackdropBorderColor(unpack(ns.TINT))
+    if bag == 0 then
+        frame.title:SetText(BACKPACK_TOOLTIP)
+        frame.icon:SetTexture("Interface\\Buttons\\Button-Backpack-Up")
+    else
+        frame.icon:SetTexture(GetItemIcon(info.itemId))
+    end
+
+    for slot = 1, info.size do
+        local button = frame.buttons[slot]
+        if not button.skinned then
+            button.skinned = true
+            SkinButton(button, "Default")
+        end
+        Tint(button, 0.2)
+        BorderColor(button, 0)
     end
 end
 

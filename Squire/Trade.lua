@@ -115,6 +115,7 @@ local function CreateBagFrame(bag)
 
     local close = CreateFrame("Button", nil, frame, "UIPanelCloseButton")
     close:SetPoint("TOPRIGHT", 0, -1)
+    frame.close = close
     close:SetScript("OnClick", function()
         closed[bag] = true
         Layout()
@@ -252,6 +253,7 @@ local function UpdateBag(bag, info)
     for slot = 1, info.size do
         SetItem(frame.buttons[slot], info[slot])
     end
+    if ns.SkinBag then ns.SkinBag(frame, bag, info) end
 end
 
 -- Continues Blizzard's bag stack: upwards, then a new column to the left, like bank bags.
@@ -291,6 +293,8 @@ end
 
 -- What Trade_ElvUI.lua shares with the windows above.
 ns.TINT, ns.CreateButton, ns.SetItem, ns.ItemString, ns.Money_OnEnter = TINT, CreateButton, SetItem, ItemString, Money_OnEnter
+
+ns.Layout = Layout
 
 local function Refresh()
     -- True when ElvUI's bags are on: it draws them itself.
