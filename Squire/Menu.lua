@@ -1,13 +1,22 @@
 -- Bot actions in the unit menus, under one Squire entry: a bot's own menu acts on it, mine (as
 -- leader) on the whole group, and a target's on whichever of the two I pick.
 -- Submenus are popups of our own: 3.3.5 unit menus break on a third level.
+-- Menus and rosters are rebuilt often, so buttons carry plain values and nothing is built per button.
 
 -- A command is { verb, label, help }. Extra fields:
---   when(context)  whether it is offered
---   confirm        ask first when it goes to the whole group (always, for wipe)
+--   when(guid)     whether it is offered; guid 0 is the whole group
+--   confirm        ask first when it goes to the whole group, or "always"
 --   choices        { label, ... }: a popup picks one, sent as its number
---   popup(context) opens something else
-local function Single(context) return context.guid ~= 0 end
+--   popup(guid)    opens something else
+local grouped -- whether the bot of the open menu is in my group
+
+local function Single(guid) return guid ~= 0 end
+local function InGroup() return GetNumRaidMembers() > 0 or GetNumPartyMembers() > 0 end
+
+local function Leading()
+    if GetNumRaidMembers() > 0 then return IsRaidLeader() end
+    return IsPartyLeader()
+end
 
 local OpenRange, OpenWait, OpenFocus, OpenSpecs -- defined below
 
@@ -38,9 +47,9 @@ local CATEGORIES = {
             choices = { "Enable", "Disable", "Further apart", "Closer together" } } },
     { "Combat",
         tankattack, pull, maxdps,
-        { "focus", "Focus Heal", "Healers favour one group member.", popup = function(c) OpenFocus(c) end },
-        { "range", "Range", "How far away to cast, heal, shoot or flee.", popup = function(c) OpenRange(c) end },
-        { "waitattack", "Wait Before Attacking", "Give the tank a head start.", popup = function(c) OpenWait(c) end } },
+        { "focus", "Focus Heal", "Healers favour one group member.", popup = function(guid) OpenFocus(guid) end },
+        { "range", "Range", "How far away to cast, heal, shoot or flee.", popup = function(guid) OpenRange(guid) end },
+        { "waitattack", "Wait Before Attacking", "Give the tank a head start.", popup = function(guid) OpenWait(guid) end } },
     { "Activities",
         { "grind", "Hunt Nearby", "Look for nearby enemies and fight them." },
         talk, accept, home },
@@ -49,22 +58,22 @@ local CATEGORIES = {
         { "upgrade", "Equip Upgrades", "Equip better gear from the bags." },
         sellgray, sellvendor, repair,
         { "specs", "Talent Spec", "Switch to one of the premade specs for its class.", when = Single,
-            popup = function(c) OpenSpecs(c) end } },
+            popup = function(guid) OpenSpecs(guid) end } },
     { "Recovery",
         { "release", "Release Spirit", "Release after dying." },
         { "revive", "Revive at Healer", "Revive at the spirit healer." },
         { "eat", "Eat", "Eat to recover health." },
         { "drink", "Drink", "Drink to recover mana." },
-        { "wipe", "Die", "The bot kills itself, to reset a fight.", confirm = true } },
+        { "wipe", "Die", "The bot kills itself, to reset a fight.", confirm = "always" } },
     { "Group",
         { "ready", "Ready Check", "Report whether you are ready." },
         { "rebuff", "Rebuff", "Cast buffs again." },
         { "invite", "Invite Me", "The bot invites me to its group.",
-            when = function(c) return Single(c) and not c.grouped end },
+            when = function(guid) return Single(guid) and not grouped end },
         { "leave", "Leave Group", "Leave the group.", confirm = true,
-            when = function(c) return c.grouped end },
+            when = function() return grouped end },
         { "giveleader", "Give Me Leader", "Hand group leadership to me. Alt bots only.",
-            when = function(c) return Single(c) and c.grouped and not c.leading end },
+            when = function(guid) return Single(guid) and grouped and not Leading() end },
         { "chat", "Reply Channel", "Where bots answer.", choices = { "Whisper", "Party", "Guild", "Raid" } } },
 }
 
@@ -72,14 +81,30 @@ local CATEGORIES = {
 local ENEMY = { attack, tankattack, pull, maxdps }
 local FRIEND = { talk, accept, home, sellgray, sellvendor, repair }
 
+-- Button texts, built once.
+for _, category in ipairs(CATEGORIES) do
+    category.text = category[1] .. "..."
+    for i = 2, #category do
+        local command = category[i]
+        command.text = command[2] .. ((command.popup or command.choices) and "..." or "")
+    end
+end
+for _, command in ipairs(QUICK) do command.text = command[2] end
+for _, command in ipairs(ENEMY) do command.text = command[2] end
+for _, command in ipairs(FRIEND) do command.text = command[2] end
+
 -- [verb] = { label, help, whether a character with these flags is listed }
 local ROSTER = {
     add = { "Add Alt Bot", "Log in one of my other characters as a bot.", function(flags) return flags == 0 end },
     remove = { "Dismiss Bot", "Log a bot out.", function(flags) return flags >= 2 end },
 }
 
--- [guid] = { flags, name }. Flags: 1 may command, 2 added by me, 0 my offline character.
-local bots, incoming = {}, nil
+-- [guid] = its "bot" message. Two tables are reused in turn, so a roster allocates next to nothing.
+local bots, spare, incoming = {}, {}, nil
+
+-- Flags: 1 may command, 2 added by me, 0 my offline character (or not in the roster).
+local function Flags(guid) return bots[guid] and tonumber(strmatch(bots[guid], "^bot %d+ (%d)")) or 0 end
+local function Name(guid) return bots[guid] and strmatch(bots[guid], "(%S+)$") or "" end
 
 local events = CreateFrame("Frame")
 
@@ -119,10 +144,10 @@ events:SetScript("OnEvent", function(_, event, prefix, message, _, sender)
     elseif prefix ~= "SQUIRE" or sender ~= UnitName("player") then
         return
     elseif message == "bots" then
-        incoming = {}
+        incoming = wipe(spare)
     elseif message == "bots end" or message == "specs end" then
         if message == "bots end" then
-            bots, incoming = incoming or bots, nil
+            if incoming then bots, spare, incoming = incoming, bots, nil end
         elseif specs then
             ShowSpecs(specs[1], specs[2])
             specs = nil
@@ -138,44 +163,46 @@ events:SetScript("OnEvent", function(_, event, prefix, message, _, sender)
         local index, name = strmatch(message, "^spec (%d+) (.+)$")
         specs[2][tonumber(index)] = name
     elseif incoming then
-        local guid, flags, name = strmatch(message, "^bot (%d+) (%d) (.+)$")
-        if guid then incoming[tonumber(guid)] = { tonumber(flags), name } end
+        local guid = strmatch(message, "^bot (%d+) %d ")
+        if guid then incoming[tonumber(guid)] = message end
     end
 end)
 
-local function OnClick(_, message)
-    Send(message)
+local function OnClick(_, message, value)
+    Send(value and message .. " " .. value or message)
     CloseDropDownMenus()
 end
 
+local info, added = {}, 0 -- the client copies info into the button, so one table serves them all
+
 -- An entry without a func is a title.
-local function Add(level, text, help, func, arg)
-    local info = UIDropDownMenu_CreateInfo()
+local function Add(level, text, help, func, arg1, arg2)
+    wipe(info)
     info.text, info.notCheckable = text, 1
     if func then
-        info.func, info.arg1 = func, arg
+        info.func, info.arg1, info.arg2 = func, arg1, arg2
         if help then info.tooltipTitle, info.tooltipText, info.tooltipOnButton = text, help, 1 end
     else
         info.isTitle = 1
     end
+    added = added + 1
     UIDropDownMenu_AddButton(info, level)
 end
 
 local picker = CreateFrame("Frame", "SquirePicker", UIParent, "UIDropDownMenuTemplate")
 picker:Hide()
 
--- list: { { text, help, func, arg }, ... }
 local function FillPicker()
     Add(1, picker.title)
-    for _, entry in ipairs(picker.list) do
-        Add(1, entry[1], entry[2], entry[3], entry[4])
-    end
-    if #picker.list == 0 then Add(1, "None") end
+    added = 0
+    picker.fill(picker.first, picker.second)
+    if added == 0 then Add(1, "None") end
 end
 
-local function Popup(title, list)
+-- fill(first, second) adds the popup's entries.
+local function Popup(title, fill, first, second)
     CloseDropDownMenus()
-    picker.title, picker.list = title, list
+    picker.title, picker.fill, picker.first, picker.second = title, fill, first, second
     UIDropDownMenu_Initialize(picker, FillPicker, "MENU")
     ToggleDropDownMenu(1, nil, picker, "cursor")
 end
@@ -218,178 +245,166 @@ local function Confirm(text, message)
     StaticPopup_Show("SQUIRE_CONFIRM", text, nil, message)
 end
 
-function OpenRange(context)
-    local list = {}
-    for i, name in ipairs({ "Spell", "Heal", "Shoot", "Flee" }) do
-        list[i] = { name, nil, function()
-            AskNumber(name .. " range in yards (0 for default)", "range " .. context.guid .. " " .. i, 100)
-        end }
-    end
-    Popup("Range", list)
+local RANGES = { "Spell", "Heal", "Shoot", "Flee" }
+
+local function AskRange(_, i, guid)
+    AskNumber(RANGES[i] .. " range in yards (0 for default)", "range " .. guid .. " " .. i, 100)
 end
 
-function OpenWait(context)
-    AskNumber("Seconds to wait before attacking (0 to stop waiting)", "waitattack " .. context.guid, 99)
+local function FillRange(guid)
+    for i, name in ipairs(RANGES) do Add(1, name, nil, AskRange, i, guid) end
 end
 
-local function GroupMembers()
-    local units, raid = {}, GetNumRaidMembers()
-    for i = 1, raid do units[#units + 1] = "raid" .. i end
-    if raid == 0 then
-        units[1] = "player"
-        for i = 1, GetNumPartyMembers() do units[#units + 1] = "party" .. i end
-    end
-    return units
+function OpenRange(guid) Popup("Range", FillRange, guid) end
+
+function OpenWait(guid)
+    AskNumber("Seconds to wait before attacking (0 to stop waiting)", "waitattack " .. guid, 99)
+end
+
+local RAID, PARTY = {}, { "player", "party1", "party2", "party3", "party4" }
+for i = 1, 40 do RAID[i] = "raid" .. i end
+
+-- The group's unit ids, and how many of them are in use.
+local function Members()
+    local raid = GetNumRaidMembers()
+    if raid > 0 then return RAID, raid end
+    return PARTY, GetNumPartyMembers() + 1
 end
 
 local function Guid(unit) return tonumber(strsub(UnitGUID(unit), -8), 16) end
 
-function OpenFocus(context)
-    local list = { { "Nobody in particular", nil, OnClick, "focus " .. context.guid .. " 0" } }
-    for _, unit in ipairs(GroupMembers()) do
-        list[#list + 1] = { (UnitName(unit)), nil, OnClick, "focus " .. context.guid .. " " .. Guid(unit) }
-    end
-    Popup("Focus Heal", list)
+local function FillFocus(guid)
+    local message = "focus " .. guid
+    Add(1, "Nobody in particular", nil, OnClick, message, 0)
+    local units, count = Members()
+    for i = 1, count do Add(1, (UnitName(units[i])), nil, OnClick, message, Guid(units[i])) end
 end
 
-function OpenSpecs(context)
+function OpenFocus(guid) Popup("Focus Heal", FillFocus, guid) end
+
+function OpenSpecs(guid)
     CloseDropDownMenus()
-    Request("specs " .. context.guid)
+    Request("specs " .. guid)
 end
 
-function ShowSpecs(guid, names)
-    local list = {}
-    for i, name in ipairs(names) do list[i] = { name, nil, OnClick, "spec " .. guid .. " " .. i } end
-    Popup("Talent Spec", list)
+local function FillSpecs(guid, names)
+    for i, name in ipairs(names) do Add(1, name, nil, OnClick, "spec " .. guid, i) end
 end
 
-local function Run(_, chosen)
-    local command, context = chosen[1], chosen[2]
-    local verb, label, help = command[1], command[2], command[3]
-    local message = verb .. " " .. context.guid
+function ShowSpecs(guid, names) Popup("Talent Spec", FillSpecs, guid, names) end
+
+local function FillChoices(command, guid)
+    local message = command[1] .. " " .. guid
+    for i, choice in ipairs(command.choices) do Add(1, choice, command[3], OnClick, message, i) end
+end
+
+local function Run(_, command, guid)
+    local verb, label = command[1], command[2]
     if command.popup then
-        command.popup(context)
+        command.popup(guid)
     elseif command.choices then
-        local list = {}
-        for i, choice in ipairs(command.choices) do list[i] = { choice, help, OnClick, message .. " " .. i } end
-        Popup(label, list)
-    elseif command.confirm and (context.guid == 0 or verb == "wipe") then
-        Confirm(label .. (context.guid == 0 and " (all bots)" or ""), message)
+        Popup(label, FillChoices, command, guid)
+    elseif command.confirm == "always" or command.confirm and guid == 0 then
+        Confirm(label .. (guid == 0 and " (all bots)" or ""), verb .. " " .. guid)
     else
-        OnClick(nil, message)
+        OnClick(nil, verb, guid)
     end
 end
 
--- The entries of commands that apply, with "..." on those that open something.
-local function Entries(commands, first, context)
-    local list = {}
+-- The commands that apply, from the first one on.
+local function AddCommands(level, commands, first, guid)
     for i = first, #commands do
         local command = commands[i]
-        if not command.when or command.when(context) then
-            local more = (command.popup or command.choices) and "..." or ""
-            list[#list + 1] = { command[2] .. more, command[3], Run, { command, context } }
+        if not command.when or command.when(guid) then
+            Add(level, command.text, command[3], Run, command, guid)
         end
     end
-    return list
 end
 
-local function OpenCategory(_, chosen)
-    Popup(chosen[1][1], Entries(chosen[1], 2, chosen[2]))
-end
+local function FillCategory(category, guid) AddCommands(1, category, 2, guid) end
 
-local function Characters(verb)
-    local listed, list = ROSTER[verb][3], {}
-    for guid, bot in pairs(bots) do
-        if listed(bot[1]) then list[#list + 1] = { bot[2], ROSTER[verb][2], OnClick, verb .. " " .. guid } end
+local function OpenCategory(_, category, guid) Popup(category[1], FillCategory, category, guid) end
+
+local sorted = {}
+local function ByName(a, b) return Name(a) < Name(b) end
+
+local function RemoveAll() Confirm("Dismiss every bot of yours in the group", "remove 0") end
+
+local function FillRoster(verb)
+    local _, help, listed = unpack(ROSTER[verb])
+    wipe(sorted)
+    for guid in pairs(bots) do
+        if listed(Flags(guid)) then sorted[#sorted + 1] = guid end
     end
-    table.sort(list, function(a, b) return a[1] < b[1] end)
-    return list
-end
-
-local function Pick(_, verb)
-    local list = Characters(verb)
-    if verb == "remove" and #list > 0 then
-        table.insert(list, 1, { "All in my group", "Log out every bot of mine in the group.",
-            function() Confirm("Dismiss every bot of yours in the group", "remove 0") end })
+    table.sort(sorted, ByName)
+    if verb == "remove" and #sorted > 0 then
+        Add(1, "All in my group", "Log out every bot of mine in the group.", RemoveAll)
     end
-    Popup(ROSTER[verb][1], list)
+    for _, guid in ipairs(sorted) do Add(1, Name(guid), help, OnClick, verb, guid) end
 end
 
--- The group's bots I may command, by name.
-local function GroupBots()
-    local list = {}
-    for _, unit in ipairs(GroupMembers()) do
-        local guid = Guid(unit)
-        if bots[guid] and bots[guid][1] % 2 == 1 then list[#list + 1] = { bots[guid][2], guid } end
-    end
-    return list
-end
+local function Pick(_, verb) Popup(ROSTER[verb][1], FillRoster, verb) end
 
-local function OpenBot(_, chosen)
-    local commands, context = chosen[1], chosen[2]
-    Popup(context.name, Entries(commands, 1, context))
-end
+local function FillBot(commands, guid) AddCommands(1, commands, 1, guid) end
 
-local function InGroup() return GetNumRaidMembers() > 0 or GetNumPartyMembers() > 0 end
+local function OpenBot(_, commands, guid) Popup(Name(guid), FillBot, commands, guid) end
 
-local function Leading()
-    if GetNumRaidMembers() > 0 then return IsRaidLeader() end
-    return IsPartyLeader()
-end
-
-local function AddEntries(entries)
-    for _, entry in ipairs(entries) do Add(2, entry[1], entry[2], entry[3], entry[4]) end
-end
-
-local function AddCommands(context)
-    AddEntries(Entries(QUICK, 1, context))
+local function AddSubmenu(guid)
+    AddCommands(2, QUICK, 1, guid)
     for _, category in ipairs(CATEGORIES) do
-        Add(2, category[1] .. "...", nil, OpenCategory, { category, context })
+        Add(2, category.text, nil, OpenCategory, category, guid)
     end
 end
 
--- What fills the unit's Squire submenu, or nil for no Squire entry.
-local function Offer(unit)
+-- Whether the unit's menu gets a Squire entry; with fill, also adds its submenu.
+local function Offer(unit, fill)
     if not unit then return end
     local mine = UnitIsUnit(unit, "player")
     local guid = UnitIsPlayer(unit) and Guid(unit)
-    local flags = guid and bots[guid] and bots[guid][1] or 0
+    local flags = guid and Flags(guid) or 0
 
     if mine then
         if InGroup() and not Leading() then return end
-        return function()
-            if InGroup() then AddCommands({ guid = 0, grouped = true, leading = true }) end
+        if fill then
+            grouped = true
+            if InGroup() then AddSubmenu(0) end
             Add(2, "Bots")
-            for _, verb in ipairs({ "add", "remove" }) do
-                Add(2, ROSTER[verb][1] .. "...", ROSTER[verb][2], Pick, verb)
-            end
+            Add(2, "Add Alt Bot...", ROSTER.add[2], Pick, "add")
+            Add(2, "Dismiss Bot...", ROSTER.remove[2], Pick, "remove")
         end
+        return true
     end
 
     if flags > 0 then
-        local context = { guid = guid, grouped = UnitInParty(unit) or UnitInRaid(unit),
-            leading = InGroup() and Leading() }
-        return function()
-            if flags % 2 == 1 then AddCommands(context) end
-            if flags >= 2 then Add(2, ROSTER.remove[1], ROSTER.remove[2], OnClick, "remove " .. guid) end
+        if fill then
+            grouped = UnitInParty(unit) or UnitInRaid(unit)
+            if flags % 2 == 1 then AddSubmenu(guid) end
+            if flags >= 2 then Add(2, ROSTER.remove[1], ROSTER.remove[2], OnClick, "remove", guid) end
         end
+        return true
     end
 
     -- Anything else I have targeted: enemies to fight, NPCs to deal with.
     if unit ~= "target" then return end
     local commands = UnitCanAttack("player", unit) and ENEMY or not guid and FRIEND
-    local members = commands and InGroup() and GroupBots()
-    if not members or #members == 0 then return end
-    return function()
-        if Leading() then
-            Add(2, "All Bots")
-            AddEntries(Entries(commands, 1, { guid = 0, grouped = true }))
-        end
-        Add(2, "One Bot")
-        for _, bot in ipairs(members) do
-            Add(2, bot[1] .. "...", nil, OpenBot, { commands, { guid = bot[2], name = bot[1], grouped = true } })
+    if not commands or not InGroup() then return end
+    local units, count, found = Members()
+    for i = 1, count do
+        local bot = Guid(units[i])
+        if Flags(bot) % 2 == 1 then
+            if not fill then return true end
+            if not found then
+                found = true
+                if Leading() then
+                    Add(2, "All Bots")
+                    AddCommands(2, commands, 1, 0)
+                end
+                Add(2, "One Bot")
+            end
+            Add(2, Name(bot) .. "...", nil, OpenBot, commands, bot)
         end
     end
+    return found
 end
 
 UnitPopupMenus["SQUIRE"] = {} -- UnitPopup_ShowMenu needs a list for the submenu
@@ -398,13 +413,12 @@ hooksecurefunc("UnitPopup_ShowMenu", function(_, _, unit)
     local level = UIDROPDOWNMENU_MENU_LEVEL
     if level > 2 or (level == 2 and UIDROPDOWNMENU_MENU_VALUE ~= "SQUIRE") then return end
 
-    local fill = Offer(unit)
     if level == 2 then
-        if fill then fill() end
+        Offer(unit, true)
         return
     end
-    if fill then
-        local info = UIDropDownMenu_CreateInfo()
+    if Offer(unit) then
+        wipe(info)
         info.text, info.value, info.hasArrow, info.notCheckable = "Squire", "SQUIRE", 1, 1
         UIDropDownMenu_AddButton(info)
     end

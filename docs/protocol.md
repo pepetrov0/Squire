@@ -2,7 +2,7 @@
 
 How the addon (`Squire/`) and the module (`mod-squire/`) talk. **Any change to a message, its fields or its rules must update this file in the same change.**
 
-Code: `Squire/Trade.lua` (`Send`, `OnMessage`), `Squire/Menu.lua` and `mod-squire/src/mod_squire.cpp` (`Handle`, `SendInventory`, `SendBots`, `Commands`).
+Code: `Squire/Trade.lua` (`Send`, `OnMessage`), `Squire/Menu.lua` and `mod-squire/src/mod_squire.cpp` (`Handle`, `SendInventory`, `RequestBots`, `SendBots`, `Commands`).
 
 ## Transport
 
@@ -44,7 +44,7 @@ These work outside a trade. `guid` is the low part of a character's GUID.
 | `range <guid> <type> <yards>` | `range <name> <yards>`; `type` 1 to 4 is spell, heal, shoot, flee. `yards` up to 100, `0` is the default. |
 | `waitattack <guid> <seconds>` | `wait for attack time <seconds>` (up to 99), then `co +wait for attack`, or `co -wait for attack` for `0`. |
 | `focus <guid> <target>` | `focus heal +<name>` for that group member, or `focus heal clear` for `0`. |
-| `specs <guid>` | Reply with `specs <guid>`, a `spec <n> <name>` for each premade spec of the bot's class, and `specs end`. |
+| `specs <guid>` | Reply with `specs <guid>`, a `spec <n> <name>` for each premade spec of the bot's class, and `specs end`. No `spec` messages if the player may not command the bot. |
 | `spec <guid> <n>` | `talents spec <name>` of that spec. |
 | `add <guid>` | Same as `.playerbots bot add`; playerbots checks that the player may add the character. |
 | `remove <guid>` | Same as `.playerbots bot remove`; only bots the player added. `0` means every added bot in the player's group. |
@@ -59,7 +59,7 @@ The bot answers a command in chat as it normally would.
 
 The roster reply is `bots`, then `bot <guid> <flags> <name>` per character, then `bots end`. `flags` is the sum of `1` (the player may command it: a group member, or a bot they added) and `2` (added by the player). `0` is an offline character on the player's account, listed only if playerbots allows account bots.
 
-The addon asks a second after `PLAYER_ENTERING_WORLD`, `PARTY_MEMBERS_CHANGED` or `RAID_ROSTER_UPDATE`, and when a player's unit menu opens, so a menu shows the last reply. It listens from a `bots` or `specs` request until the reply ends.
+The addon asks a second after `PLAYER_ENTERING_WORLD`, `PARTY_MEMBERS_CHANGED` or `RAID_ROSTER_UPDATE`, and when a player's unit menu opens, so a menu shows the last reply. It listens from a `bots` or `specs` request until the reply ends, so both are always answered, with an empty list if need be. The roster reply may arrive after the reply to a later request.
 
 ## Numbering
 

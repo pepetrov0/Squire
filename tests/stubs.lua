@@ -92,6 +92,19 @@ function env.tick()
     end
 end
 
+-- Loads Menu.lua with the unit menu API, for a party unless a test says otherwise. The stubs
+-- allocate nothing, like the ones above; env.hook is the addon's UnitPopup_ShowMenu hook.
+function env.loadMenu()
+    UnitPopupMenus = {}
+    hooksecurefunc = function(_, f) env.hook = f end
+    UIDropDownMenu_Initialize = function(frame, f) frame.initialize = f end
+    ToggleDropDownMenu = function(_, _, frame) frame.initialize() end
+    UIDropDownMenu_AddButton, CloseDropDownMenus, UnitInRaid = nop, nop, nop
+    GetNumRaidMembers = function() return 0 end
+    strsub = string.sub
+    env.load("Squire/Menu.lua")
+end
+
 -- Loads the addon with ElvUI present: its all-in-one bags, or only its skin for Blizzard's.
 function env.loadElvUI(allInOne)
     local create = CreateFrame

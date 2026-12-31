@@ -119,8 +119,8 @@ PlayerbotAI* CommandableAI(Player* player, Player* bot)
     return botAI && botAI->GetSecurity()->CheckLevelFor(PLAYERBOT_SECURITY_ALLOW_ALL, true, player) ? botAI : nullptr;
 }
 
-// The group's bots, the bots the player added, and the player's offline characters.
-void SendBots(Player* player, PlayerbotMgr* mgr)
+// The group's bots, the bots the player added, and the offline characters among those queried.
+void SendBots(Player* player, QueryResult characters)
 {
     std::map<ObjectGuid, std::pair<uint32, std::string>> bots; // flags, name
 
@@ -132,28 +132,48 @@ void SendBots(Player* player, PlayerbotMgr* mgr)
                 bots[member.guid] = {1, bot->GetName()};
         }
 
-    for (auto it = mgr->GetPlayerBotsBegin(); it != mgr->GetPlayerBotsEnd(); ++it)
-    {
-        auto& entry = bots[it->first];
-        entry.first |= CommandableAI(player, it->second) ? 3 : 2;
-        entry.second = it->second->GetName();
-    }
+    if (PlayerbotMgr* mgr = PlayerbotsMgr::instance().GetPlayerbotMgr(player))
+        for (auto it = mgr->GetPlayerBotsBegin(); it != mgr->GetPlayerBotsEnd(); ++it)
+        {
+            auto& entry = bots[it->first];
+            entry.first |= CommandableAI(player, it->second) ? 3 : 2;
+            entry.second = it->second->GetName();
+        }
 
-    if (sPlayerbotAIConfig.AllowAccountBots)
-        if (QueryResult result = CharacterDatabase.Query("SELECT guid, name FROM characters WHERE account = {}",
-                player->GetSession()->GetAccountId()))
-            do
-            {
-                Field* fields = result->Fetch();
-                ObjectGuid const guid = ObjectGuid::Create<HighGuid::Player>(fields[0].Get<uint32>());
-                if (!ObjectAccessor::FindConnectedPlayer(guid))
-                    bots[guid] = {0, fields[1].Get<std::string>()};
-            } while (result->NextRow());
+    if (characters)
+        do
+        {
+            Field* fields = characters->Fetch();
+            ObjectGuid const guid = ObjectGuid::Create<HighGuid::Player>(fields[0].Get<uint32>());
+            if (!ObjectAccessor::FindConnectedPlayer(guid))
+                bots[guid] = {0, fields[1].Get<std::string>()};
+        } while (characters->NextRow());
 
     Send(player, "bots");
     for (auto const& [guid, bot] : bots)
         Send(player, Acore::StringFormat("bot {} {} {}", guid.GetCounter(), bot.first, bot.second));
     Send(player, "bots end");
+}
+
+// The addon asks often, so the account's characters are queried without blocking the server.
+void RequestBots(Player* player)
+{
+    if (!sPlayerbotAIConfig.Enabled || !sPlayerbotAIConfig.AllowAccountBots)
+    {
+        SendBots(player, nullptr);
+        return;
+    }
+
+    // The session owns the callback, so it cannot outlive it. The player can.
+    WorldSession* session = player->GetSession();
+    session->GetQueryProcessor().AddCallback(
+        CharacterDatabase.AsyncQuery(Acore::StringFormat("SELECT guid, name FROM characters WHERE account = {}",
+            session->GetAccountId()))
+        .WithCallback([session](QueryResult characters)
+        {
+            if (Player* current = session->GetPlayer())
+                SendBots(current, characters);
+        }));
 }
 
 // Queued as if the player had whispered it, so playerbots applies its own rules.
@@ -246,11 +266,9 @@ void HandleSpec(Player* player, std::string const& verb, std::istringstream& in)
     if (!(in >> guid))
         return;
 
-    Player* bot = ObjectAccessor::FindPlayer(ObjectGuid::Create<HighGuid::Player>(guid));
-    if (!CommandableAI(player, bot))
-        return;
-
-    std::vector<std::string> const specs = Specs(bot);
+    // A bot that cannot be commanded has no specs, so "specs" still gets its reply.
+    Player* bot = ObjectAccessor::FindPlayerByLowGUID(guid);
+    std::vector<std::string> const specs = CommandableAI(player, bot) ? Specs(bot) : std::vector<std::string>();
     if (verb == "specs")
     {
         Send(player, "specs " + std::to_string(guid));
@@ -262,28 +280,12 @@ void HandleSpec(Player* player, std::string const& verb, std::istringstream& in)
         Command(player, bot, "talents spec " + specs[spec - 1]);
 }
 
-// Logs out every bot the player added that is in their group.
-void RemoveGroupBots(Player* player, PlayerbotMgr* mgr)
-{
-    Group* group = player->GetGroup();
-    if (!group)
-        return;
-
-    std::vector<ObjectGuid> guids; // collected first: removing changes the map
-    for (auto it = mgr->GetPlayerBotsBegin(); it != mgr->GetPlayerBotsEnd(); ++it)
-        if (group->IsMember(it->first))
-            guids.push_back(it->first);
-
-    for (ObjectGuid const& guid : guids)
-        mgr->LogoutPlayerBot(guid);
-}
-
 // guid 0 means every bot in the group, which only its leader may ask for.
 void CommandBots(Player* player, uint32 guid, std::string const& command)
 {
     if (guid)
     {
-        Command(player, ObjectAccessor::FindPlayer(ObjectGuid::Create<HighGuid::Player>(guid)), command);
+        Command(player, ObjectAccessor::FindPlayerByLowGUID(guid), command);
         return;
     }
 
@@ -308,32 +310,37 @@ void Handle(Player* player, std::string const& request)
         return;
     }
 
-    if (COMMANDS.count(verb) || CHOICES.count(verb) || verb == "range" || verb == "waitattack" || verb == "focus")
+    if (verb == "bots")
+    {
+        RequestBots(player);
+        return;
+    }
+
+    if (verb == "add" || verb == "remove")
+    {
+        PlayerbotMgr* mgr = PlayerbotsMgr::instance().GetPlayerbotMgr(player);
+        uint32 guid = 0;
+        if (!sPlayerbotAIConfig.Enabled || !mgr || !(in >> guid))
+            return;
+
+        if (guid)
+            // Playerbots checks that the player may add or remove this character.
+            mgr->ProcessBotCommand(verb, ObjectGuid::Create<HighGuid::Player>(guid), player->GetGUID(),
+                player->CanBeGameMaster(), player->GetSession()->GetAccountId(), player->GetGuildId());
+        else if (verb == "remove")
+        {
+            char args[] = "remove *"; // every bot of the player's in the group; it is tokenised in place
+            mgr->HandlePlayerbotCommand(args, player);
+        }
+        return;
+    }
+
+    if (verb != "inv" && verb != "item" && verb != "gold")
     {
         uint32 guid = 0;
         if (in >> guid)
             for (std::string const& command : Commands(player, verb, in))
                 CommandBots(player, guid, command);
-        return;
-    }
-
-    if (verb == "bots" || verb == "add" || verb == "remove")
-    {
-        PlayerbotMgr* mgr = PlayerbotsMgr::instance().GetPlayerbotMgr(player);
-        if (!sPlayerbotAIConfig.Enabled || !mgr)
-            return;
-
-        uint32 guid = 0;
-        if (verb == "bots")
-            SendBots(player, mgr);
-        else if (!(in >> guid))
-            return;
-        else if (!guid && verb == "remove")
-            RemoveGroupBots(player, mgr);
-        else if (guid)
-            // Playerbots checks that the player may add or remove this character.
-            mgr->ProcessBotCommand(verb, ObjectGuid::Create<HighGuid::Player>(guid), player->GetGUID(),
-                player->CanBeGameMaster(), player->GetSession()->GetAccountId(), player->GetGuildId());
         return;
     }
 

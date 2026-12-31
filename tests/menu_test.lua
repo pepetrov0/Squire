@@ -3,27 +3,23 @@
 local env = dofile("tests/stubs.lua")
 
 local menu, units = {}, { player = 1, party1 = 2, party2 = 3, target = 99 }
-local hook, party, leader = nil, 1, true
-UnitPopupMenus = {}
+local party, leader = 1, true
+env.loadMenu()
 local popup
 StaticPopup_Show = function(which, text, _, data) popup = { which = which, text = text, data = data } end
 UnitInParty = function(unit) return unit ~= "target" end
-UnitInRaid = function() end
 UnitCanAttack = function(_, unit) return unit == "target" and units.target == 99 end
-UIDropDownMenu_Initialize = function(frame, f) frame.initialize = f end
 ToggleDropDownMenu = function(_, _, frame) menu = {} frame.initialize() end
-hooksecurefunc = function(_, f) hook = f end
-UIDropDownMenu_CreateInfo = function() return {} end
-UIDropDownMenu_AddButton = function(info) menu[#menu + 1] = info end
-CloseDropDownMenus = function() end
+UIDropDownMenu_AddButton = function(info) -- copies, as the client does
+    local button = {}
+    for key, value in pairs(info) do button[key] = value end
+    menu[#menu + 1] = button
+end
 UnitIsPlayer = function(unit) return unit ~= "target" end
 UnitIsUnit = function(a, b) return a == b end
 UnitGUID = function(unit) return format("0x%016X", units[unit]) end
-GetNumRaidMembers = function() return 0 end
 GetNumPartyMembers = function() return party end
 IsPartyLeader = function() return leader end
-strsub = string.sub
-env.load("Squire/Menu.lua")
 
 local function texts()
     local list = {}
@@ -34,7 +30,7 @@ end
 local function hover(unit, level, value)
     menu = {}
     UIDROPDOWNMENU_MENU_LEVEL, UIDROPDOWNMENU_MENU_VALUE = level, value
-    hook(nil, nil, unit)
+    env.hook(nil, nil, unit)
     return texts()
 end
 
@@ -48,7 +44,7 @@ end
 
 local function click(text)
     for _, info in ipairs(menu) do
-        if info.text == text then return info.func(nil, info.arg1) end
+        if info.text == text then return info.func(nil, info.arg1, info.arg2) end
     end
     error("no entry " .. text)
 end
