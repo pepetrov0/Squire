@@ -8,7 +8,7 @@ Squire is a WoW addon plus an AzerothCore module that brings [mod-playerbots](ht
 |------|----------|
 | `Squire/` | Client addon (Lua/XML), for the 3.3.5a client |
 | `mod-squire/` | AzerothCore server module (C++) |
-| `docs/` | Project docs and the task backlog |
+| `docs/` | Project docs |
 
 Test the addon from the repo root with `lua5.1 tests/trade_test.lua` and `lua5.1 tests/perf_test.lua` (memory and CPU budgets). The module has no tests; it compiles as part of the AzerothCore build.
 
@@ -29,7 +29,3 @@ rsync -a --delete mod-squire/ "$AZEROTHCORE_DIR/modules/mod-squire/"
 - [docs/protocol.md](docs/protocol.md) is the detailed reference for that communication. Read it before touching either side, and update it in the same change as any protocol change.
 - The addon requires mod-squire. Don't add chat-command fallbacks for servers without it.
 - The server validates every request from the addon, including that the sender may command that bot.
-
-## Tasks
-
-Record tasks in [docs/tasks.md](docs/tasks.md), each as its own `##` section with a description. When a task is done, remove its section.

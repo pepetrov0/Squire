@@ -78,4 +78,3 @@ To learn more:
 
 - [Vision](docs/vision.md): goals, principles and non-goals
 - [Protocol](docs/protocol.md): how the addon and module communicate
-- [Tasks](docs/tasks.md): the backlog
