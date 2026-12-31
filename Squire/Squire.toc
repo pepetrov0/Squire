@@ -1,0 +1,5 @@
+## Interface: 30300
+## Title: Squire
+## Notes: Playerbot control in the Blizzard UI. Requires mod-squire on the server.
+
+Trade.lua
