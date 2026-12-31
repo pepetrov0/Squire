@@ -1,0 +1,94 @@
+-- Client API stubs shared by the tests. They allocate nothing after frame creation,
+-- so perf_test.lua measures only the addon.
+local env = { calls = 0, sent = {}, frames = {} }
+
+local function counted(f)
+    return function(...)
+        env.calls = env.calls + 1
+        return f(...)
+    end
+end
+local nop = counted(function() end)
+local one = counted(function() return 1 end)
+
+local methods = {
+    Show = counted(function(self) self.shown = true end),
+    Hide = counted(function(self) self.shown = false end),
+    IsShown = counted(function(self) return self.shown end),
+    SetHeight = counted(function(self, h) self.height = h end),
+    GetHeight = counted(function(self) return self.height end),
+    SetScript = counted(function(self, name, f) self.scripts[name] = f end),
+    SetID = counted(function(self, id) self.id = id end),
+    GetID = counted(function(self) return self.id end),
+    GetName = counted(function(self) return self.name end),
+    GetParent = counted(function(self) return self.parent end),
+    RegisterEvent = counted(function(self, event) self.events[event] = true end),
+    UnregisterEvent = counted(function(self, event) self.events[event] = nil end),
+    SetHyperlink = counted(function(self, link) self.link = link end),
+    SetOwner = counted(function(self) self.line = nil end),
+    AddLine = counted(function(self, line) self.line = line end),
+}
+
+local function stub(name, parent)
+    local object = { name = name, parent = parent, height = 0, shown = true, scripts = {}, events = {} }
+    return setmetatable(object, { __index = function(self, key)
+        local method = methods[key]
+        if not method and key:match("^Create") then method = counted(function() return stub() end) end
+        if not method and key:match("^Get") then method = one end
+        if not method and key:match("^%u") then method = nop end
+        rawset(self, key, method)
+        return method
+    end })
+end
+
+CreateFrame = function(_, name, parent)
+    local frame = stub(name, parent)
+    env.frames[#env.frames + 1] = frame
+    if name then _G[name] = frame end
+    return frame
+end
+UIParent, GameTooltip, StaticPopupDialogs = stub(), stub(), {}
+CONTAINER_WIDTH, BACKPACK_HEIGHT = 192, 240
+NUM_CONTAINER_COLUMNS, ROWS_IN_BG_TEXTURE, BG_TEXTURE_HEIGHT = 4, 6, 512
+format, strmatch = string.format, string.match
+strsplit = function(_, s)
+    local a, b = s:match("^(%S+) ?(.*)$")
+    return a, b
+end
+wipe = function(t) for k in pairs(t) do t[k] = nil end return t end
+UnitName = function(unit) return unit == "NPC" and "Bot" or "Me" end
+SendAddonMessage = function(_, message) env.sent[#env.sent + 1] = message end
+GetScreenHeight = function() return 768 end
+PlaySound, GetItemInfo = nop, nop
+GetItemIcon = counted(function(id) assert(type(id) == "number") return "icon" end)
+SetPortraitToTexture, MoneyFrame_SetType, MoneyFrame_Update = nop, nop, nop
+SetItemButtonTexture = counted(function(button, texture) button.icon = texture end)
+SetItemButtonCount = counted(function(button, count) button.count = count end)
+SetItemButtonDesaturated = counted(function(button, desaturated) button.desaturated = desaturated end)
+StaticPopup_Hide, IsModifiedClick, hooksecurefunc = nop, nop, nop
+ContainerFrame1 = stub()
+ContainerFrame1.bags = { "ContainerFrame1" }
+
+function env.load(path)
+    dofile(path or "Squire/Trade.lua")
+    for _, frame in ipairs(env.frames) do
+        if frame.scripts.OnEvent then env.events = frame end
+    end
+end
+
+-- Delivers an event only if the addon registered it, as the client does.
+function env.fire(event, ...)
+    if env.events.events[event] then env.events.scripts.OnEvent(env.events, event, ...) end
+end
+
+function env.server(message) env.fire("CHAT_MSG_ADDON", "SQUIRE", message, "WHISPER", "Me") end
+
+-- One rendered frame: shown frames get OnUpdate.
+function env.tick()
+    for i = 1, #env.frames do
+        local frame = env.frames[i]
+        if frame.shown and frame.scripts.OnUpdate then frame.scripts.OnUpdate(frame, 0.02) end
+    end
+end
+
+return env

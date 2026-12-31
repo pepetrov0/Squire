@@ -2,21 +2,37 @@
 -- The frames copy ContainerFrameTemplate's art; inheriting it would reset and taint ContainerFrame1.bags.
 
 local TINT = { 0.55, 0.7, 1 }
+local COLUMN_WIDTH, ROW_HEIGHT = 42, 41
+local HINT = "Right-click to trade"
 
 local frames = {}     -- [bag] = frame
 local closed = {}     -- [bag] = true after its close button, until all bags close
-local data, incoming  -- { money = n, bags = { [bag] = { size, itemId, items = { [slot] = item } } } }
-local trading = false
+
+-- A snapshot is { money = n, bags = { [bag] = { size, itemId, [slot] = the item's message } } }.
+-- Two are reused in turn, and items stay as the received strings, so a new snapshot allocates nothing.
+-- A bag without a size is not in the snapshot.
+local buffers = { { bags = {} }, { bags = {} } }
+local data, incoming  -- the one shown and the one being received, nil when there is none
+
+-- Captures: itemId, count, enchantId, randomPropertyId, suffixFactor, offered.
+local ITEM = "^item %d+ %d+ (%d+) (%d+) (%d+) (%-?%d+) (%d+) (%d)"
 
 local function Send(message)
     SendAddonMessage("SQUIRE", message, "WHISPER", UnitName("player"))
 end
 
-local function ItemString(item)
-    return format("item:%d:%d:0:0:0:0:%d:%d", item.id, item.enchant, item.random, item.factor)
+local function ItemString(message)
+    local id, _, enchant, random, factor = strmatch(message, ITEM)
+    return format("item:%s:%s:0:0:0:0:%s:%s", id, enchant, random, factor)
 end
 
 local Layout
+
+local function Money_OnEnter(self)
+    GameTooltip:SetOwner(self, "ANCHOR_LEFT")
+    GameTooltip:AddLine(HINT, 0, 1, 0)
+    GameTooltip:Show()
+end
 
 local function ItemButton_OnClick(self, button)
     local item = self.item
@@ -33,6 +49,7 @@ local function ItemButton_OnEnter(self)
     if not self.item then return end
     GameTooltip:SetOwner(self, "ANCHOR_LEFT")
     GameTooltip:SetHyperlink(ItemString(self.item))
+    GameTooltip:AddLine(HINT, 0, 1, 0)
     GameTooltip:Show()
 end
 
@@ -46,9 +63,7 @@ StaticPopupDialogs["SQUIRE_TRADE_GOLD"] = {
         if copper > 0 then Send("gold " .. copper) end
     end,
     EditBoxOnEnterPressed = function(self)
-        local dialog = self:GetParent():GetParent()
-        StaticPopupDialogs["SQUIRE_TRADE_GOLD"].OnAccept(dialog)
-        dialog:Hide()
+        StaticPopup_OnClick(self:GetParent():GetParent(), 1)
     end,
     EditBoxOnEscapePressed = function(self) self:GetParent():GetParent():Hide() end,
     timeout = 0,
@@ -56,12 +71,22 @@ StaticPopupDialogs["SQUIRE_TRADE_GOLD"] = {
     whileDead = 1,
 }
 
-local function Texture(frame, layer, file)
-    local texture = frame:CreateTexture(nil, layer)
-    texture:SetTexture(file)
-    texture:SetVertexColor(unpack(TINT))
-    texture:SetWidth(256)
-    return texture
+local function CreateMoney(frame)
+    local money = CreateFrame("Frame", frame:GetName() .. "Money", frame, "SmallMoneyFrameTemplate")
+    money:SetPoint("TOPRIGHT", -2, -216)
+    MoneyFrame_SetType(money, "STATIC")
+
+    local click = CreateFrame("Button", nil, frame)
+    click:SetPoint("BOTTOMLEFT", frame, "TOPLEFT", 16, -234)
+    click:SetPoint("TOPRIGHT", frame, "TOPRIGHT", -8, -212)
+    click:SetFrameLevel(money:GetFrameLevel() + 5)
+    click:RegisterForClicks("RightButtonUp")
+    click:SetScript("OnEnter", Money_OnEnter)
+    click:SetScript("OnLeave", GameTooltip_Hide)
+    click:SetScript("OnClick", function()
+        StaticPopup_Show("SQUIRE_TRADE_GOLD", UnitName("NPC"))
+    end)
+    frame.money = money
 end
 
 local function CreateBagFrame(bag)
@@ -94,6 +119,11 @@ local function CreateBagFrame(bag)
         Layout()
     end)
 
+    if bag == 0 then
+        SetPortraitToTexture(frame.portrait, "Interface\\Buttons\\Button-Backpack-Up")
+        CreateMoney(frame)
+    end
+
     frame.background = {}
     frame.buttons = {}
     frames[bag] = frame
@@ -103,10 +133,12 @@ end
 local function Background(frame, index, file)
     local texture = frame.background[index]
     if not texture then
-        texture = Texture(frame, "ARTWORK", file)
+        texture = frame:CreateTexture(nil, "ARTWORK")
+        texture:SetTexture(file)
+        texture:SetVertexColor(unpack(TINT))
+        texture:SetWidth(256)
         frame.background[index] = texture
     end
-    texture:SetTexture(file)
     texture:ClearAllPoints()
     texture:Show()
     return texture
@@ -120,16 +152,15 @@ local function DrawBackground(frame, bag, size)
         local top = Background(frame, 1, "Interface\\ContainerFrame\\UI-BackpackBackground")
         top:SetPoint("TOPRIGHT")
         top:SetHeight(256)
-        top:SetTexCoord(0, 1, 0, 1)
         frame:SetHeight(BACKPACK_HEIGHT)
         return
     end
 
     local file = "Interface\\ContainerFrame\\UI-Bag-Components"
-    local rows = math.ceil(size / 4)
+    local rows = math.ceil(size / NUM_CONTAINER_COLUMNS)
     local top = Background(frame, 1, file)
     top:SetPoint("TOPRIGHT")
-    if size % 4 == 2 then
+    if size % NUM_CONTAINER_COLUMNS == 2 then
         top:SetTexCoord(0, 1, 0.189453125, 0.330078125)
         top:SetHeight(72)
     elseif rows == 1 then
@@ -142,12 +173,12 @@ local function DrawBackground(frame, bag, size)
 
     local last, height, remaining, index = top, top:GetHeight(), rows - 1, 2
     while remaining > 0 do
-        local part = remaining > 6 and 6 * 41 + 0.353515625 or remaining * 41 - 9
+        local part = remaining > ROWS_IN_BG_TEXTURE and ROWS_IN_BG_TEXTURE * ROW_HEIGHT + 0.353515625 or remaining * ROW_HEIGHT - 9
         local middle = Background(frame, index, file)
         middle:SetPoint("TOP", last, "BOTTOM")
         middle:SetHeight(part)
-        middle:SetTexCoord(0, 1, 0.353515625, part / 512 + 0.353515625)
-        last, height, remaining, index = middle, height + part, remaining - 6, index + 1
+        middle:SetTexCoord(0, 1, 0.353515625, part / BG_TEXTURE_HEIGHT + 0.353515625)
+        last, height, remaining, index = middle, height + part, remaining - ROWS_IN_BG_TEXTURE, index + 1
     end
 
     local bottom = Background(frame, index, file)
@@ -157,69 +188,65 @@ local function DrawBackground(frame, bag, size)
     frame:SetHeight(height + 10)
 end
 
-local function CreateMoney(frame)
-    local money = CreateFrame("Frame", frame:GetName() .. "Money", frame, "SmallMoneyFrameTemplate")
-    money:SetPoint("TOPRIGHT", -2, -216)
-    MoneyFrame_SetType(money, "STATIC")
-
-    local click = CreateFrame("Button", nil, frame)
-    click:SetPoint("BOTTOMLEFT", frame, "TOPLEFT", 16, -234)
-    click:SetPoint("TOPRIGHT", frame, "TOPRIGHT", -8, -212)
-    click:SetFrameLevel(money:GetFrameLevel() + 5)
-    click:RegisterForClicks("RightButtonUp")
-    click:SetScript("OnClick", function()
-        StaticPopup_Show("SQUIRE_TRADE_GOLD", UnitName("NPC"))
-    end)
-    frame.money = money
+local function CreateButton(frame, slot)
+    local button = CreateFrame("Button", frame:GetName() .. "Item" .. slot, frame, "ItemButtonTemplate")
+    button:SetID(slot)
+    button:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+    button:SetScript("OnClick", ItemButton_OnClick)
+    button:SetScript("OnEnter", ItemButton_OnEnter)
+    button:SetScript("OnLeave", GameTooltip_Hide)
+    frame.buttons[slot] = button
+    return button
 end
 
+local function Resize(frame, bag, size)
+    frame.size = size
+    DrawBackground(frame, bag, size)
+
+    -- The backpack's grid ends 208 below its top, to leave room for the money.
+    local bottom = bag == 0 and BACKPACK_HEIGHT - 208 or 9
+    for slot = 1, size do
+        local button = frame.buttons[slot] or CreateButton(frame, slot)
+        -- Slot 1 is top left, so place from the bottom right, last slot first.
+        local position = size - slot
+        local x = -12 - (position % NUM_CONTAINER_COLUMNS) * COLUMN_WIDTH
+        local y = bottom + math.floor(position / NUM_CONTAINER_COLUMNS) * ROW_HEIGHT
+        button:ClearAllPoints()
+        button:SetPoint("BOTTOMRIGHT", x, y)
+        button:Show()
+    end
+    for slot = size + 1, #frame.buttons do frame.buttons[slot]:Hide() end
+end
+
+-- Only what changed since the last snapshot is touched.
 local function UpdateBag(bag, info)
     local frame = frames[bag] or CreateBagFrame(bag)
-    local size = info.size
-    DrawBackground(frame, bag, size)
+    if frame.size ~= info.size then Resize(frame, bag, info.size) end
 
     if bag == 0 then
         frame.title:SetText(UnitName("NPC"))
-        SetPortraitToTexture(frame.portrait, "Interface\\Buttons\\Button-Backpack-Up")
-        if not frame.money then CreateMoney(frame) end
-        frame.money.staticMoney = data.money
-        MoneyFrame_Update(frame.money:GetName(), data.money)
+        if frame.money.staticMoney ~= data.money then
+            frame.money.staticMoney = data.money
+            MoneyFrame_Update(frame.money:GetName(), data.money)
+        end
     else
+        -- Set every time: the name is missing until the client has the item cached.
         frame.title:SetText(GetItemInfo(info.itemId) or "Bag")
-        SetPortraitToTexture(frame.portrait, GetItemIcon(info.itemId))
+        if frame.itemId ~= info.itemId then
+            frame.itemId = info.itemId
+            SetPortraitToTexture(frame.portrait, GetItemIcon(info.itemId))
+        end
     end
 
-    for slot = 1, math.max(size, #frame.buttons) do
-        local button = frame.buttons[slot]
-        if not button then
-            button = CreateFrame("Button", frame:GetName() .. "Item" .. slot, frame, "ItemButtonTemplate")
-            button:SetID(slot)
-            button:RegisterForClicks("LeftButtonUp", "RightButtonUp")
-            button:SetScript("OnClick", ItemButton_OnClick)
-            button:SetScript("OnEnter", ItemButton_OnEnter)
-            button:SetScript("OnLeave", function() GameTooltip:Hide() end)
-            frame.buttons[slot] = button
-        end
-
-        if slot > size then
-            button:Hide()
-        else
-            -- Slot 1 is top left, so place from the bottom right, last slot first.
-            local position = size - slot
-            local x, y = -12 - (position % 4) * 42, math.floor(position / 4) * 41
-            button:ClearAllPoints()
-            if bag == 0 then
-                button:SetPoint("BOTTOMRIGHT", frame, "TOPRIGHT", x, -208 + y)
-            else
-                button:SetPoint("BOTTOMRIGHT", x, 9 + y)
-            end
-
-            local item = info.items[slot]
+    for slot = 1, info.size do
+        local button, item = frame.buttons[slot], info[slot]
+        if button.item ~= item then
             button.item = item
-            SetItemButtonTexture(button, item and GetItemIcon(item.id))
-            SetItemButtonCount(button, item and item.count or 0)
-            SetItemButtonDesaturated(button, item and item.inTrade, 0.5, 0.5, 0.5)
-            button:Show()
+            local id, count, offered, _
+            if item then id, count, _, _, _, offered = strmatch(item, ITEM) end
+            SetItemButtonTexture(button, id and GetItemIcon(tonumber(id)))
+            SetItemButtonCount(button, tonumber(count) or 0)
+            SetItemButtonDesaturated(button, offered == "1", 0.5, 0.5, 0.5)
         end
     end
 end
@@ -237,7 +264,8 @@ function Layout(bagsToggled)
 
     for bag = 0, 4 do
         local frame = frames[bag]
-        if trading and previous and not closed[bag] and data and data.bags[bag] then
+        local info = data and data.bags[bag]
+        if previous and not closed[bag] and info and info.size then
             local scale = previous:GetScale()
             frame:SetScale(scale)
             frame:ClearAllPoints()
@@ -260,50 +288,62 @@ end
 
 local function Refresh()
     if data then
-        for bag, info in pairs(data.bags) do UpdateBag(bag, info) end
-    end
-    for bag, frame in pairs(frames) do
-        if not (data and data.bags[bag]) then frame:Hide() end
+        for bag, info in pairs(data.bags) do
+            if info.size then UpdateBag(bag, info) end
+        end
     end
     Layout()
 end
 
 local function OnMessage(message)
-    local verb, rest = strsplit(" ", message, 2)
-    local n = {}
-    for number in string.gmatch(rest or "", "-?%d+") do n[#n + 1] = tonumber(number) end
+    -- No captures beyond what every message needs: each one can be a new string.
+    local verb, a, b = strmatch(message, "^(%a+) ?(%d*) ?(%d*)")
 
     if verb == "money" then
-        incoming = { money = n[1], bags = {} }
+        incoming = data == buffers[1] and buffers[2] or buffers[1]
+        incoming.money = tonumber(a)
+        for _, info in pairs(incoming.bags) do wipe(info) end
     elseif not incoming then
         return
     elseif verb == "bag" then
-        incoming.bags[n[1]] = { size = n[2], itemId = n[3], items = {} }
-    elseif verb == "item" and incoming.bags[n[1]] then
-        incoming.bags[n[1]].items[n[2]] = {
-            id = n[3], count = n[4], enchant = n[5], random = n[6], factor = n[7], inTrade = n[8] == 1,
-        }
+        local bag = tonumber(a)
+        local info = incoming.bags[bag] or {}
+        info.size, info.itemId = tonumber(b), tonumber(strmatch(message, "(%d+)$"))
+        incoming.bags[bag] = info
+    elseif verb == "item" then
+        local info = incoming.bags[tonumber(a)]
+        if info and info.size then info[tonumber(b)] = message end
     elseif verb == "end" then
         data, incoming = incoming, nil
-        if trading then Refresh() end
+        Refresh()
     end
 end
+
+-- Several trade slots can change in one frame; ask once. OnUpdate runs only while shown.
+local request = CreateFrame("Frame")
+request:Hide()
+request:SetScript("OnUpdate", function(self)
+    self:Hide()
+    Send("inv")
+end)
 
 local events = CreateFrame("Frame")
 events:RegisterEvent("TRADE_SHOW")
 events:RegisterEvent("TRADE_CLOSED")
 events:RegisterEvent("TRADE_TARGET_ITEM_CHANGED")
-events:RegisterEvent("CHAT_MSG_ADDON")
 events:SetScript("OnEvent", function(_, event, prefix, message, _, sender)
     if event == "CHAT_MSG_ADDON" then
         if prefix == "SQUIRE" and sender == UnitName("player") then OnMessage(message) end
     elseif event == "TRADE_CLOSED" then
-        trading, data, incoming = false, nil, nil
+        -- Raids send a lot of addon traffic, so listen only during a trade.
+        events:UnregisterEvent("CHAT_MSG_ADDON")
+        data, incoming = nil, nil
+        request:Hide()
         StaticPopup_Hide("SQUIRE_TRADE_GOLD")
         Refresh()
     else
-        trading = true
-        Send("inv")
+        events:RegisterEvent("CHAT_MSG_ADDON")
+        request:Show()
     end
 end)
 

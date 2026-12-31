@@ -1,54 +1,16 @@
 -- Run from the repo root: lua5.1 tests/trade_test.lua
--- Stubs the client API and drives Squire/Trade.lua through a trade.
-local function stub()
-    local object = { height = 0, shown = false, scripts = {} }
-    return setmetatable(object, { __index = function(_, key)
-        if key == "Show" then return function(self) self.shown = true end end
-        if key == "Hide" then return function(self) self.shown = false end end
-        if key == "SetHeight" then return function(self, h) self.height = h end end
-        if key == "GetHeight" then return function(self) return self.height end end
-        if key == "SetScript" then return function(self, n, f) self.scripts[n] = f end end
-        if key == "CreateTexture" or key == "CreateFontString" then return function() return stub() end end
-        if key:match("^Get") then return function() return 1 end end
-        if key:match("^%u") then return function() end end
-    end })
-end
+-- Drives Squire/Trade.lua through trades.
+local env = dofile("tests/stubs.lua")
+env.load()
+local fire, server, tick, sent = env.fire, env.server, env.tick, env.sent
 
-local created, sent = {}, {}
-CreateFrame = function(_, name, parent)
-    local frame = stub()
-    frame.GetParent = function() return parent end
-    frame.SetID = function(self, id) self.id = id end
-    frame.GetID = function(self) return self.id end
-    frame.GetName = function() return name end
-    created[#created + 1] = frame
-    if name then _G[name] = frame end
-    return frame
+local function snapshot(...)
+    for i = 1, select("#", ...) do server((select(i, ...))) end
+    server("end")
 end
-UIParent, GameTooltip, StaticPopupDialogs = stub(), stub(), {}
-CONTAINER_WIDTH, BACKPACK_HEIGHT = 192, 240
-format, strsplit = string.format, function(_, s)
-    local a, b = s:match("^(%S+) ?(.*)$")
-    return a, b
-end
-wipe = function(t) for k in pairs(t) do t[k] = nil end end
-UnitName = function(unit) return unit == "NPC" and "Bot" or "Me" end
-SendAddonMessage = function(_, message) sent[#sent + 1] = message end
-GetScreenHeight = function() return 768 end
-PlaySound = function() end
-GetItemInfo, GetItemIcon = function() end, function() return "icon" end
-SetPortraitToTexture, SetItemButtonCount, SetItemButtonDesaturated = function() end, function() end, function() end
-SetItemButtonTexture, MoneyFrame_SetType, MoneyFrame_Update = function() end, function() end, function() end
-StaticPopup_Hide, IsModifiedClick, hooksecurefunc = function() end, function() end, function() end
-ContainerFrame1 = stub()
-ContainerFrame1.bags = { "ContainerFrame1" }
-
-dofile("Squire/Trade.lua")
-local events = created[1]
-local function fire(...) events.scripts.OnEvent(events, ...) end
-local function server(message) fire("CHAT_MSG_ADDON", "SQUIRE", message, "WHISPER", "Me") end
 
 fire("TRADE_SHOW")
+tick()
 assert(sent[#sent] == "inv")
 server("money 157579")
 server("bag 0 16 0")
@@ -59,7 +21,18 @@ server("end")
 assert(SquireBag0.shown and SquireBag1.shown)
 assert(SquireBag0.height == 240)
 assert(SquireBag1.height > 390, "36 slots needs two middle textures")
-assert(SquireBag1Item2.item.random == -14 and SquireBag1Item2.item.inTrade)
+assert(SquireBag1Item2.desaturated and SquireBag1Item2.count == 1 and SquireBag1Item2.icon)
+SquireBag1Item2.scripts.OnEnter(SquireBag1Item2)
+assert(GameTooltip.link == "item:6948:0:0:0:0:0:-14:7", GameTooltip.link)
+assert(GameTooltip.line == "Right-click to trade")
+
+local gold -- the unnamed button over the backpack's money
+for _, frame in ipairs(env.frames) do
+    if frame.parent == SquireBag0 and not frame.name and frame.scripts.OnEnter then gold = frame end
+end
+GameTooltip.line = nil
+gold.scripts.OnEnter(gold)
+assert(GameTooltip.line == "Right-click to trade")
 
 SquireBag1Item2.scripts.OnClick(SquireBag1Item2, "RightButton")
 assert(sent[#sent] == "item 1 2", sent[#sent])
@@ -73,4 +46,16 @@ assert(not SquireBag0.shown, "closing my bags hides the bot's")
 
 fire("TRADE_CLOSED")
 assert(not SquireBag1.shown)
+
+-- The next trade reuses the frames and snapshot tables: nothing from before may show through.
+ContainerFrame1.bags = { "ContainerFrame1" }
+fire("TRADE_SHOW")
+snapshot("money 5", "bag 0 16 0", "bag 1 8 4500", "item 1 2 6948 3 0 0 0 0")
+assert(SquireBag1Item2.count == 3 and not SquireBag1Item2.desaturated)
+assert(SquireBag1Item8.shown and not SquireBag1Item9.shown, "smaller bag")
+snapshot("money 5", "bag 0 16 0", "bag 1 8 4500")
+assert(not SquireBag1Item2.item and not SquireBag1Item2.icon and SquireBag1Item2.count == 0, "item left")
+snapshot("money 5", "bag 0 16 0")
+assert(SquireBag0.shown and not SquireBag1.shown, "bag left")
+fire("TRADE_CLOSED")
 print("ok")

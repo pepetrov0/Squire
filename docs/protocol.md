@@ -55,7 +55,7 @@ The keyring and bank are not covered. Money is always in copper.
 - **Tradeable item:** placed in the first free trade slot. Ignored if all six are taken.
 - **Bound item:** placed in the "will not be traded" slot, replacing what is there.
 
-`gold` runs the playerbots command `t <copper>c` as a whisper from the player, with `Playerbots.CommandPrefix` added by the module. Playerbots queues it, so it takes effect on a later bot update.
+`gold` sets the bot's offered gold directly, replacing any earlier amount, without a playerbots command.
 
 ## Module to addon
 
@@ -76,14 +76,14 @@ One inventory reply is a sequence, in this order:
 
 Empty slots are not sent. The addon builds tooltips from `item:<itemId>:<enchantId>:0:0:0:0:<randomPropertyId>:<suffixFactor>`, so gems are not shown.
 
-The addon applies a snapshot only when `end` arrives. A new `money` discards an unfinished one, and `bag`, `item` and `end` without a preceding `money` are ignored.
+The addon applies a snapshot only when `end` arrives. A new `money` discards an unfinished one, and `bag`, `item` and `end` without a preceding `money` are ignored. It listens only between `TRADE_SHOW` and `TRADE_CLOSED`.
 
 ## When the addon asks
 
 | Client event | Action |
 |--------------|--------|
-| `TRADE_SHOW` | Send `inv`. |
-| `TRADE_TARGET_ITEM_CHANGED` | Send `inv`. This is how the result of `item` shows up. |
+| `TRADE_SHOW` | Send `inv` on the next frame. |
+| `TRADE_TARGET_ITEM_CHANGED` | Send `inv` on the next frame, once however many changes that frame had. This is how the result of `item` shows up. |
 | `TRADE_CLOSED` | Discard the snapshot and hide the bot's bags. |
 
 The module never sends anything unprompted. It does not check whether bags are open; showing them is the addon's job.
