@@ -142,7 +142,12 @@ local function menus()
         CloseDropDownMenus(level)
         lists[level].numButtons, lists[level].shown = 0, true
         if level == 1 then UIDropDownMenu_AddButton(env.title) end
-        UIDROPDOWNMENU_MENU_LEVEL, UIDROPDOWNMENU_MENU_VALUE = level, level == 2 and "SQUIRE" or nil
+        if level == 2 then
+            local squire = lists[1].buttons[2]
+            squire.arg2 = unit -- as if that unit's menu had just opened
+            return squire.enter(squire)
+        end
+        UIDROPDOWNMENU_MENU_LEVEL = level
         env.hook(nil, nil, unit)
     end
     env.title = { text = "Name" }

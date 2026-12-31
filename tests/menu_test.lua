@@ -28,7 +28,7 @@ local function texts()
     return table.concat(out, ",")
 end
 
--- A unit menu as the client builds it (title, its own entry, the hook), or the Squire submenu.
+-- A unit menu as the client builds it (title, its own entry, the hook), or a client submenu.
 local function show(unit, level, value)
     CloseDropDownMenus(level)
     local list = lists[level]
@@ -43,14 +43,17 @@ local function show(unit, level, value)
 end
 
 -- The unit menu gets one entry, right below the title; returns what its submenu holds.
+local hover -- defined below
 local function open(unit)
     CloseDropDownMenus()
     local top = show(unit, 1)
     if top == "Name,Cancel" then return "" end
     assert(top == "Name,Cancel,Squire", top)
     local squire, cancel = lists[1].buttons[3], lists[1].buttons[2]
-    assert(squire.hasArrow and squire.y == -31 and cancel.y == -47, "Squire comes first")
-    return show(unit, 2, "SQUIRE")
+    assert(squire.y == -31 and cancel.y == -47, "Squire comes first")
+    -- hasArrow would have the client open it, tainting UIDROPDOWNMENU_MENU_LEVEL
+    assert(not squire.hasArrow, "opened by Squire")
+    return hover("Squire")
 end
 
 local function find(text)
@@ -64,7 +67,7 @@ local function find(text)
 end
 
 -- Moving the mouse onto an entry, which closes the submenus below its list first.
-local function hover(text)
+function hover(text)
     local button, level = find(text)
     CloseDropDownMenus(level + 1)
     if button.enter then button.enter(button) end

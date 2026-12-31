@@ -1,6 +1,6 @@
 -- Bot actions in the unit menus, under one Squire entry: a bot's own menu acts on it, mine (as
 -- leader) on the whole group, and a target's on whichever of the two I pick.
--- 3.3.5 unit menus break on a third level, so the levels below the Squire submenu are filled and
+-- 3.3.5 unit menus break on a third level, so every level below the Squire entry is filled and
 -- shown here, in the client's own dropdown lists, when the mouse enters their entry.
 -- Menus and rosters are rebuilt often, so buttons carry plain values and nothing is built per button.
 
@@ -226,7 +226,11 @@ local function Cascade(button)
     local parent = button:GetParent()
     local level = parent:GetID() + 1
     CloseDropDownMenus(level)
-    UIDropDownMenu_CreateFrames(level, 0) -- the third and fourth lists may not exist yet
+    -- The third and fourth lists may not exist yet. Only AddButton creates them securely: calling
+    -- UIDropDownMenu_CreateFrames here taints the client's menus and blocks Set Focus. An entry
+    -- without text is the one it accepts on a new list.
+    wipe(info)
+    UIDropDownMenu_AddButton(info, level)
     local name = "DropDownList" .. level
     local list = _G[name]
     list.numButtons, list.maxWidth = 0, 0
@@ -508,20 +512,14 @@ local function MoveToTop()
     end
 end
 
-UnitPopupMenus["SQUIRE"] = {} -- UnitPopup_ShowMenu needs a list for the submenu
+-- The entry is one of Squire's own submenus, not a hasArrow one: the client's opener would write
+-- UIDROPDOWNMENU_MENU_LEVEL tainted, which blocks Set Focus.
+local SQUIRE = { fill = function(_, unit) Offer(unit, true) end }
 
 hooksecurefunc("UnitPopup_ShowMenu", function(_, _, unit)
-    local level = UIDROPDOWNMENU_MENU_LEVEL
-    if level > 2 or (level == 2 and UIDROPDOWNMENU_MENU_VALUE ~= "SQUIRE") then return end
-
-    if level == 2 then
-        if Offer(unit, true) then Skin(2) end
-        return
-    end
+    if UIDROPDOWNMENU_MENU_LEVEL > 1 then return end
     if Offer(unit) then
-        wipe(info)
-        info.text, info.value, info.hasArrow, info.notCheckable = "Squire", "SQUIRE", 1, 1
-        UIDropDownMenu_AddButton(info)
+        AddSubmenu(1, "Squire", SQUIRE, unit)
         MoveToTop()
     end
     wipe(specNames)

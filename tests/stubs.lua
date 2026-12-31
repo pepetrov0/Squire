@@ -123,15 +123,12 @@ function env.loadMenu()
             list.buttons[i], _G[button.name] = button, button
         end
     end
-    UIDropDownMenu_CreateFrames = function(level)
-        local list = env.lists[level]
-        _G[list.name] = list
-    end
     CloseDropDownMenus = function(level)
         for i = level or 1, #env.lists do env.lists[i].shown = false end
     end
     UIDropDownMenu_AddButton = function(info, level)
         local list = env.lists[level or 1]
+        _G[list.name] = list
         list.numButtons = list.numButtons + 1
         local button = list.buttons[list.numButtons]
         button.label, button.func, button.arg1, button.arg2 = info.text, info.func, info.arg1, info.arg2
