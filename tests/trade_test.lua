@@ -85,6 +85,14 @@ assert(not SquireElvBag1Item2.item, "item left")
 fire("TRADE_CLOSED")
 assert(not SquireElvBags.shown)
 
+-- A reopened window must not keep the label of an item that has since left the slot.
+for _, item in ipairs({ "item 1 2 6948 1 0 0 0 0 0 0 0 0", "" }) do
+    fire("TRADE_SHOW")
+    snapshot("money 5", "bag 0 16 0", "bag 1 36 4500", item ~= "" and item or "bag 1 36 4500")
+    assert(label == (item ~= "" and "BoE" or ""), "stale bind label: " .. tostring(label))
+    fire("TRADE_CLOSED")
+end
+
 -- With ElvUI's bags off, the Blizzard-style frames get ElvUI's skin instead.
 E.private.bags.enable, B.Initialized = false, nil
 fire("TRADE_SHOW")

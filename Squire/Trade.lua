@@ -42,6 +42,7 @@ local function ItemButton_OnClick(self, button)
         local _, link = GetItemInfo(ItemString(item))
         if link then HandleModifiedItemClick(link) end
     elseif button == "RightButton" then
+        PlaySound("igAbilityIconDrop") -- the client only plays a sound for my own items
         Send(format("item %d %d", self:GetParent():GetID(), self:GetID()))
     end
 end

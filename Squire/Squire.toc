@@ -1,6 +1,6 @@
 ## Interface: 30300
 ## Title: Squire
-## Version: 0.1.1
+## Version: 0.1.2
 ## OptionalDeps: ElvUI
 ## Notes: Playerbot control in the Blizzard UI. Requires mod-squire on the server.
 

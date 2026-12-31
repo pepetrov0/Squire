@@ -152,8 +152,7 @@ local function Place(size, width, reverse)
             button:Point(corner, window.holder, corner,
                 direction * (total % columns * step), -direction * math.floor(total / columns) * step)
             Tint(button, 0.2)
-            button.bordered = nil
-            button:SetBackdropBorderColor(unpack(E.media.bordercolor))
+            button.bordered = false -- not nil, which an emptied slot would match
             button:Show()
             total = total + 1
         end
