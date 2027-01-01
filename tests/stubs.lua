@@ -118,7 +118,7 @@ function env.loadMenu()
             local button = stub(name .. "Button" .. i, list)
             button.shown = false
             -- Present up front, so the stub never grows a table while perf_test measures.
-            for _, key in ipairs({ "label", "func", "arg1", "arg2", "hasArrow", "help", "x", "y", "enter" }) do button[key] = false end
+            for _, key in ipairs({ "label", "func", "arg1", "arg2", "hasArrow", "help", "x", "y", "enter", "checked", "exclusive" }) do button[key] = false end
             button.Hide, button.GetParent = button.Hide, button.GetParent
             button.HookScript = function(self, _, f) self.enter = f end
             button.SetPoint = function(self, _, _, _, x, y) self.x, self.y = x, y end
@@ -136,10 +136,12 @@ function env.loadMenu()
         local button = list.buttons[list.numButtons]
         button.label, button.func, button.arg1, button.arg2 = info.text, info.func, info.arg1, info.arg2
         button.hasArrow, button.shown, button.help = info.hasArrow, true, info.tooltipText
+        button.checked = info.checked
         button.x, button.y = 15, -(list.numButtons - 1) * 16 - 15
     end
     GetNumRaidMembers = function() return 0 end
-    strsub, strupper, gsub = string.sub, string.upper, string.gsub
+    strsub, strupper, gsub, gmatch, strfind = string.sub, string.upper, string.gsub, string.gmatch, string.find
+    dofile("Squire/Strategies.lua")
     env.load("Squire/Menu.lua")
 end
 

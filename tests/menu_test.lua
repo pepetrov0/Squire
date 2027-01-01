@@ -93,7 +93,7 @@ assert(not env.events.events.CHAT_MSG_ADDON, "listens only for a reply")
 local CATEGORIES = "Movement,Follow Me,Hold Position,Fall Back,Run Away,Summon to Me,Formation,Spread Out,"
     .. "Combat,Attack,Tank Attack,Pull,Hunt Nearby,Max DPS,Focus Heal,Range,Wait Before Attacking...,"
     .. "Quests,Talk / Turn In Quests,Accept All Quests,Character,Equip Upgrades,Talent Spec,"
-    .. "More,Town,Rest and Buffs,Death,Group"
+    .. "Strategies,In Combat,Out of Combat,While Dead,More,Town,Rest and Buffs,Death,Group"
 local function sent() return env.sent[#env.sent] end
 
 -- A bot: its categories, each a popup.
@@ -124,12 +124,20 @@ click("Leave Group")
 assert(sent() == "leave 2", "one bot leaves without asking")
 
 -- Mine, as leader: the whole group, asking before the drastic ones.
-assert(open("player") == CATEGORIES:gsub("Talent Spec,", "") .. ",Bots,Add Alt Bot,Dismiss Bot")
+assert(open("player") == CATEGORIES:gsub("Talent Spec,", "") .. ",Bots,Add Alt Bot,Dismiss Bot,Unstick,Reset Everything")
 hover("Death")
 click("Die")
 assert(popup.which == "SQUIRE_CONFIRM" and popup.data == "wipe 0")
 open("player")
 assert(not pcall(find, "Talent Spec"), "specs differ by class")
+
+-- The resets go to every bot; the drastic one asks first.
+open("player")
+click("Unstick")
+assert(sent() == "unstick 0")
+open("player")
+click("Reset Everything")
+assert(popup.data == "resetai 0" and sent() == "bots", "nothing is sent before I confirm")
 
 -- Numbers are asked for.
 open("player")
@@ -142,6 +150,47 @@ assert(sent() == "range 0 2 30")
 local count = #env.sent
 dialog.OnAccept({ editBox = { GetText = function() return "101" end } }, popup.data)
 assert(#env.sent == count, "out of range")
+
+-- Strategies are checkboxes for what the bot says it supports, by category.
+open("party1")
+hover("In Combat")
+assert(sent() == "strats 2" and texts() == "Loading...")
+env.server("bots end") -- the reply to the request the menu made
+local function reply()
+    for _, message in ipairs({ "strats 2", "has threat,food,dps assist,dead,chat,naxx,ret", "has new one",
+        "on 1 threat", "on 2 food", "strats end" }) do env.server(message) end
+end
+reply()
+assert(texts() == "Fighting,Other,Reset", texts())
+assert(hover("Fighting") == "Watch Threat,Assist on Target", texts())
+local threat = find("Watch Threat")
+assert(threat.checked and not find("Assist on Target").checked and threat.help)
+threat.func(threat, threat.arg1, threat.arg2, false) -- the client passes the new state
+assert(sent() == "strat 2 1 0 threat")
+hover("Out of Combat")
+assert(texts() == "Fighting,Everyday,Other,Reset", texts())
+hover("Everyday")
+assert(find("Eat and Drink").checked)
+hover("While Dead")
+assert(texts() == "Recover by Itself,Reset", texts())
+hover("In Combat")
+assert(hover("Other") == "new one", texts())
+hover("Fighting")
+assert(not find("Watch Threat").checked, "remembers the click")
+local assist = find("Assist on Target")
+assist.func(assist, assist.arg1, assist.arg2, true)
+assert(sent() == "strat 2 1 1 dps assist" and not lists[3].shown, "one that replaces others closes the menu")
+open("party1")
+hover("In Combat")
+reply() -- a new menu asked again
+hover("In Combat")
+click("Reset")
+assert(sent() == "stratreset 2 1" and not lists[2].shown)
+
+-- Every strategy has one label and help per list.
+for _, block in ipairs(SquireStrategies) do
+    for i = 3, #block do assert(#block[i][2] > 0 and #block[i][3] > 0, block[i][1]) end
+end
 
 -- Talent specs come from the server.
 open("party1")

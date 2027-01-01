@@ -12,6 +12,8 @@
 --   helps          the tooltip of each choice
 --   fill           fill(level, guid, command) adds the entries of its submenu
 --   ask(guid)      asks for more in a dialog
+--
+-- Strategies are checkboxes: the bot says which it supports, Strategies.lua names and groups them.
 local grouped -- whether the bot of the open menu is in my group
 
 local function Single(guid) return guid ~= 0 end
@@ -22,7 +24,7 @@ local function Leading()
     return IsPartyLeader()
 end
 
-local AskWait, FillRange, FillFocus, FillSpecs -- defined below
+local AskWait, FillRange, FillFocus, FillSpecs, FillStrategies, FillList -- defined below
 
 -- [guid] = its "bot" message. Two tables are reused in turn, so a roster allocates next to nothing.
 local bots, spare, incoming = {}, {}, nil
@@ -133,6 +135,39 @@ local CATEGORIES = {
                 "Answer in raid chat." } } },
 }
 
+-- One submenu per list, in the module's state order, holding a submenu per category.
+local STRATEGIES = {
+    { text = "In Combat", key = "c" },
+    { text = "Out of Combat", key = "n" },
+    { text = "While Dead", key = "d" },
+}
+local named = {} -- [name] = true if Strategies.lua lists or hides it
+for _, name in ipairs(SquireHidden) do named[name] = true end
+for state, strategies in ipairs(STRATEGIES) do
+    strategies.state, strategies.fill = state, function(...) FillStrategies(...) end
+    local titled = {}
+    for _, block in ipairs(SquireStrategies) do
+        if strfind(block[2], strategies.key) then
+            local category = titled[block[1]]
+            if not category then
+                category = { text = block[1], state = state, fill = function(...) FillList(...) end }
+                titled[block[1]] = category
+                strategies[#strategies + 1] = category
+            end
+            for i = 3, #block do
+                category[#category + 1] = block[i]
+                named[block[i][1]] = true
+            end
+        end
+    end
+end
+
+-- Under "Bots" in my own menu, for every bot in the group.
+local RESETS = {
+    { "unstick", "Unstick", "Clear targets and movement and restart the AI. Settings are kept." },
+    { "resetai", "Reset Everything", "Delete saved settings and restore all defaults.", confirm = "always" },
+}
+
 -- What a target's menu offers.
 local ENEMY = { attack, tankattack, pull }
 local FRIEND = { talk, accept, home, sellgray, sellvendor, repair }
@@ -186,7 +221,10 @@ local function SpecName(name, class)
     return (gsub(spec or name, "%S+", Word)) .. " " .. (CLASSES[class] or "") .. (mode and " - " .. strupper(mode) or "")
 end
 
-local ShowSpecs -- defined below
+local ShowSpecs, ShowStrategies -- defined below
+-- [guid] = { has = { [supported name] = bits of the states it is on in } }, until the next unit menu
+local replies = {}
+local receiving -- the strategy reply being received
 local specNames = {} -- [guid] = { name, ... }, until the next unit menu
 local specs -- the reply being received: { guid, { name, ... } }
 
@@ -223,7 +261,7 @@ events:SetScript("OnEvent", function(_, event, prefix, message, _, sender)
         incoming = wipe(spare)
     elseif message == "npc" then
         wipe(services)
-    elseif message == "bots end" or message == "specs end" or message == "npc end" then
+    elseif message == "bots end" or message == "specs end" or message == "npc end" or message == "strats end" then
         if message == "bots end" then
             if incoming then
                 local had = Commandable(0)
@@ -233,6 +271,10 @@ events:SetScript("OnEvent", function(_, event, prefix, message, _, sender)
         elseif message == "specs end" and specs then
             ShowSpecs(specs[1], specs[2])
             specs = nil
+        elseif message == "strats end" and receiving then
+            local guid = receiving.guid
+            replies[guid], receiving = receiving, nil
+            ShowStrategies(guid)
         end
         pending = pending - 1
         if pending <= 0 then
@@ -245,6 +287,12 @@ events:SetScript("OnEvent", function(_, event, prefix, message, _, sender)
     elseif specs and strmatch(message, "^spec ") then
         local index, name = strmatch(message, "^spec (%d+) (.+)$")
         specs[2][tonumber(index)] = SpecName(name, specs[3])
+    elseif strmatch(message, "^strats %d+$") then
+        receiving = { guid = tonumber(strmatch(message, "%d+")), has = {} }
+    elseif receiving and (strmatch(message, "^has ") or strmatch(message, "^on %d ")) then
+        local state, names = strmatch(message, "^on (%d) (.+)$")
+        local has, bit = receiving.has, state and 2 ^ (state - 1)
+        for name in gmatch(names or strsub(message, 5), "[^,]+") do has[name] = bit and (has[name] or 0) + bit or 0 end
     elseif strmatch(message, "^npc ") then
         local guid, offered = strmatch(message, "^npc (%d+) (%d+)$")
         if guid then services[tonumber(guid)] = tonumber(offered) end
@@ -275,7 +323,7 @@ local function Add(level, text, help, func, arg1, arg2)
     UIDropDownMenu_AddButton(info, level)
 end
 
-local waiting -- the guid whose specs submenu says "Loading..."
+local waiting -- the guid whose submenu says "Loading..."
 
 -- ElvUI skins new lists and buttons only when the next menu opens, so do it now, the way it
 -- skinned the first list.
@@ -289,6 +337,18 @@ local function Skin(level)
     end
     local skins = ElvUI[1]:GetModule("Skins")
     for i = 1, _G[name].numButtons do skins:HandleButtonHighlight(_G[name .. "Button" .. i .. "Highlight"]) end
+end
+
+local function AddCheck(level, strategy, checked, func, arg1, arg2)
+    wipe(info)
+    info.text, info.checked, info.keepShownOnClick = strategy[2], checked, 1
+    info.func, info.arg1, info.arg2 = func, arg1, arg2
+    local help = strategy[3] .. (strategy[4] and " Replaces others of its kind." or "")
+    info.tooltipTitle, info.tooltipText, info.tooltipOnButton = strategy[2], help, 1
+    added = added + 1
+    UIDropDownMenu_AddButton(info, level)
+    local list = _G["DropDownList" .. level]
+    _G["DropDownList" .. level .. "Button" .. list.numButtons].exclusive = strategy[4]
 end
 
 -- Shows item.fill(level, guid, item) beside the button.
@@ -423,15 +483,95 @@ function FillSpecs(level, guid)
     for i, name in ipairs(names) do Add(level, name, nil, OnClick, "spec " .. guid, i) end
 end
 
+local function Applies(command, guid) return not command.when or command.when(guid) end
+
+local function ToggleStrategy(button, command, name, checked)
+    local guid, state = command.guid, command.state
+    SquireSend("strat " .. guid .. " " .. state .. " " .. (checked and 1 or 0) .. " " .. name)
+    local has, bit = replies[guid] and replies[guid].has, 2 ^ (state - 1)
+    if has and has[name] and Has(has[name], bit) ~= (checked and true or false) then
+        has[name] = has[name] + (checked and bit or -bit)
+    end
+    -- It switched another one off; closing is simpler than redrawing, and the next open asks again.
+    if button.exclusive then CloseDropDownMenus() end
+end
+
+-- The next open asks what is on again.
+local function ResetStrategies(_, strategies, guid)
+    local message = "stratreset " .. guid .. " " .. strategies.state
+    if guid == 0 then
+        Confirm("Reset " .. strategies.text .. " strategies (all bots)", message)
+    else
+        SquireSend(message)
+        CloseDropDownMenus()
+    end
+end
+
+local function AddStrategies(level, guid, category)
+    local reply = replies[guid]
+    for _, strategy in ipairs(category) do
+        local name = strategy[1]
+        if reply and reply.has[name] then
+            AddCheck(level, strategy, Has(reply.has[name], 2 ^ (category.state - 1)), ToggleStrategy,
+                { guid = guid, state = category.state }, name)
+        end
+    end
+end
+FillList = AddStrategies
+
+-- What the bot supports that Strategies.lua does not know, such as one a newer playerbots added.
+local function Unnamed(reply, state)
+    local other = { text = "Other", state = state, fill = AddStrategies }
+    for name in pairs(reply.has) do
+        if not named[name] then other[#other + 1] = { name, name, "Squire has no description of this one yet." } end
+    end
+    table.sort(other, function(a, b) return a[1] < b[1] end)
+    return other
+end
+
+local function Supports(reply, category)
+    for _, strategy in ipairs(category) do
+        if reply.has[strategy[1]] then return true end
+    end
+    return false
+end
+
+function FillStrategies(level, guid, strategies)
+    local reply = replies[guid]
+    if not reply then
+        waiting = guid
+        Add(level, "Loading...")
+        Request("strats " .. guid)
+        return
+    end
+    if not next(reply.has) then return end
+    -- The dead have one short category, so its checkboxes are listed directly.
+    if strategies.key == "d" then
+        AddStrategies(level, guid, strategies[1])
+    else
+        for _, category in ipairs(strategies) do
+            if Supports(reply, category) then AddSubmenu(level, category.text, category, guid) end
+        end
+        local other = Unnamed(reply, strategies.state)
+        if #other > 0 then AddSubmenu(level, "Other", other, guid) end
+    end
+    Add(level, "Reset", "Go back to the default strategies in this list.", ResetStrategies, strategies, guid)
+end
+
 -- Refills the submenu if the mouse is still on its entry.
-function ShowSpecs(guid, names)
-    guid = tonumber(guid)
-    specNames[guid] = names
+local function Refill(guid)
     local list = DropDownList3 -- Squire, then this
     if waiting ~= guid or not (list and list:IsShown()) then return end
     local _, button = list:GetPoint()
     if button and button.func == Cascade and button.arg2 == guid then Cascade(button) end
 end
+
+function ShowSpecs(guid, names)
+    guid = tonumber(guid)
+    specNames[guid] = names
+    Refill(guid)
+end
+ShowStrategies = Refill
 
 local function FillChoices(level, guid, command)
     local message = command[1] .. " " .. guid
@@ -454,8 +594,6 @@ local function Run(_, command, guid)
         OnClick(nil, verb, guid)
     end
 end
-
-local function Applies(command, guid) return not command.when or command.when(guid) end
 
 -- Whether a target's menu offers the command; for the group, one bot it serves is enough.
 local function Serves(command, guid)
@@ -520,6 +658,8 @@ local function AddActions(guid)
             AddCommands(2, category, 2, guid)
         end
     end
+    Add(2, "Strategies")
+    for _, strategies in ipairs(STRATEGIES) do AddSubmenu(2, strategies.text, strategies, guid) end
     Add(2, "More")
     for _, category in ipairs(CATEGORIES) do
         if not category.flat then AddSubmenu(2, category[1], category, guid) end
@@ -541,6 +681,9 @@ local function Offer(unit, fill)
             Add(2, "Bots")
             AddSubmenu(2, ROSTER.add[1], ROSTER.add)
             AddSubmenu(2, ROSTER.remove[1], ROSTER.remove)
+            if InGroup() then
+                for _, command in ipairs(RESETS) do Add(2, command[2], command[3], Run, command, 0) end
+            end
         end
         return true
     end
@@ -600,6 +743,7 @@ hooksecurefunc("UnitPopup_ShowMenu", function(_, _, unit)
         MoveToTop()
     end
     wipe(specNames)
+    wipe(replies)
     if unit then Request() end -- for the next time a menu opens
     if unit == "target" then AskServices() end
 end)

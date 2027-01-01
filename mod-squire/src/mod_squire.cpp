@@ -1,3 +1,4 @@
+#include "AiObjectContext.h"
 #include "Bag.h"
 #include "CharacterCache.h"
 #include "Chat.h"
@@ -10,18 +11,21 @@
 #include "PlayerbotAI.h"
 #include "PlayerbotAIConfig.h"
 #include "PlayerbotMgr.h"
+#include "PlayerbotRepository.h"
 #include "ScriptMgr.h"
+#include "Strategy.h"
 #include "StringFormat.h"
 #include "TradeData.h"
 #include "WorldSession.h"
 #include <map>
+#include <set>
 #include <sstream>
 #include <vector>
 
 namespace
 {
 std::string const PREFIX = "SQUIRE\t";
-uint32 const VERSION = 1000; // of the protocol; the addon refuses any other, so bump both together
+uint32 const VERSION = 1001; // of the protocol; the addon refuses any other, so bump both together
 
 void Send(Player* player, std::string const& message)
 {
@@ -256,6 +260,7 @@ std::map<std::string, std::string> const COMMANDS = {
     {"maintenance", "maintenance"}, {"upgrade", "equip upgrade"},
     {"release", "release"}, {"revive", "revive"}, {"eat", "eat"}, {"drink", "drink"}, {"wipe", "wipe"},
     {"ready", "ready"}, {"rebuff", "rebuff"}, {"invite", "invite"}, {"leave", "leave"}, {"giveleader", "give leader"},
+    {"unstick", "reset"}, {"resetai", "reset botAI"},
 };
 
 // Verbs whose argument picks one of these, counting from 1.
@@ -266,6 +271,100 @@ std::map<std::string, std::vector<std::string>> const CHOICES = {
 };
 
 std::vector<std::string> const RANGES = {"spell", "heal", "shoot", "flee"};
+
+// The bot guid names, or for 0 every commandable bot of the group the player leads.
+std::vector<PlayerbotAI*> Bots(Player* player, uint32 guid)
+{
+    std::vector<PlayerbotAI*> bots;
+    if (guid)
+    {
+        if (PlayerbotAI* botAI = CommandableAI(player, ObjectAccessor::FindPlayerByLowGUID(guid)))
+            bots.push_back(botAI);
+    }
+    else if (Group* group = player->GetGroup(); group && group->IsLeader(player->GetGUID()))
+        for (auto const& member : group->GetMemberSlots())
+            if (PlayerbotAI* botAI = CommandableAI(player, ObjectAccessor::FindPlayer(member.guid)))
+                bots.push_back(botAI);
+
+    return bots;
+}
+
+// Comma-separated, over as many messages as it takes to stay within 255 bytes.
+void SendList(Player* player, std::string const& head, std::set<std::string> const& names)
+{
+    std::string line;
+    for (std::string const& name : names)
+    {
+        if (!line.empty() && head.size() + line.size() + name.size() > 240)
+        {
+            Send(player, head + line);
+            line.clear();
+        }
+        line += (line.empty() ? "" : ",") + name;
+    }
+    if (!line.empty())
+        Send(player, head + line);
+}
+
+// For the group, a strategy is on only if every bot that has it has it on.
+void SendStrategies(Player* player, uint32 guid)
+{
+    std::set<std::string> has, off[3], on[3];
+    for (PlayerbotAI* botAI : Bots(player, guid))
+        for (std::string const& name : botAI->GetAiObjectContext()->GetSupportedStrategies())
+        {
+            // A class may know a strategy under another name, such as a priest's "aoe" as "shadow aoe".
+            Strategy* strategy = botAI->GetAiObjectContext()->GetStrategy(name);
+            if (!strategy)
+                continue;
+
+            has.insert(name);
+            for (uint32 state = BOT_STATE_COMBAT; state <= BOT_STATE_DEAD; ++state)
+                (botAI->HasStrategy(strategy->getName(), BotState(state)) ? on : off)[state].insert(name);
+        }
+
+    Send(player, "strats " + std::to_string(guid));
+    SendList(player, "has ", has);
+    for (uint32 state = 0; state < 3; ++state)
+    {
+        for (std::string const& name : off[state])
+            on[state].erase(name);
+        SendList(player, "on " + std::to_string(state + 1) + " ", on[state]);
+    }
+    Send(player, "strats end");
+}
+
+// "strat" turns one strategy on or off, "stratreset" restores a state's defaults. These change the
+// engine directly, not by chat command, so they still work on a bot that has stopped listening.
+void HandleStrategy(Player* player, std::string const& verb, std::istringstream& in)
+{
+    uint32 guid = 0, state = 0, on = 0;
+    if (!(in >> guid >> state) || state < 1 || state > 3)
+        return;
+
+    std::string name;
+    if (verb == "strat" && (!(in >> on >> std::ws) || on > 1 || !std::getline(in, name)))
+        return;
+
+    BotState const type = BotState(state - 1);
+    for (PlayerbotAI* botAI : Bots(player, guid))
+    {
+        if (verb == "strat")
+        {
+            // Only a whole, known name: a comma would smuggle in further changes.
+            if (!botAI->GetAiObjectContext()->GetSupportedStrategies().count(name))
+                continue;
+
+            botAI->ChangeStrategy((on ? "+" : "-") + name, type);
+        }
+        else if (type == BOT_STATE_DEAD)
+            botAI->ChangeStrategy("+dead,+chat,+default,+follow", type); // playerbots has no dead reset
+        else
+            botAI->SelectiveResetStrategies(type);
+
+        PlayerbotRepository::instance().Save(botAI);
+    }
+}
 
 // The playerbots commands a request stands for, none if it is not a valid one.
 std::vector<std::string> Commands(Player* player, std::string const& verb, std::istringstream& in)
@@ -381,9 +480,23 @@ void Handle(Player* player, std::string const& request)
         return;
     }
 
+    if (verb == "strat" || verb == "stratreset")
+    {
+        HandleStrategy(player, verb, in);
+        return;
+    }
+
     if (verb == "bots")
     {
         RequestBots(player);
+        return;
+    }
+
+    if (verb == "strats")
+    {
+        uint32 guid = 0;
+        if (in >> guid)
+            SendStrategies(player, guid);
         return;
     }
 

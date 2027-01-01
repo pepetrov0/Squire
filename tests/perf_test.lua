@@ -200,6 +200,47 @@ local function menus()
         for _ = 1, 500 do popup(case) end
         check("CPU time: " .. case[1] .. " submenu", (os.clock() - start) * 1000 / 500, 1, "ms")
     end
+    -- The largest strategy reply: every listed strategy supported, and on in all three states.
+    local names, seen = {}, {}
+    for _, block in ipairs(SquireStrategies) do
+        for i = 3, #block do
+            local name = block[i][1]
+            if not seen[name] then seen[name], names[#names + 1] = true, name end
+        end
+    end
+    local reply = { "strats 0" }
+    for _, head in ipairs({ "has ", "on 1 ", "on 2 ", "on 3 " }) do
+        for i = 1, #names, 12 do
+            reply[#reply + 1] = head .. table.concat(names, ",", i, math.min(i + 11, #names))
+        end
+    end
+    reply[#reply + 1] = "strats end"
+
+    popup({ "", "player", "In Combat" }) -- asks; the reply fills it
+    local before = used()
+    check("allocated: strategy reply", allocated(receive, reply), 32, "KB")
+    check("retained: one strategy reply", used() - before, 16, "KB")
+    for _, case in ipairs({
+        { "strategy list", "player", "In Combat" },
+        { "largest strategy category", "player", "In Combat", "Class Abilities" },
+    }) do
+        popup(case)
+        check("allocated: " .. case[1], allocated(popup, case), 8, "KB")
+        local start = os.clock()
+        for _ = 1, 500 do popup(case) end
+        check("CPU time: " .. case[1], (os.clock() - start) * 1000 / 500, 1, "ms")
+    end
+    local spent = 0
+    for _ = 1, 200 do
+        open("player", 1) -- a new menu forgets the last reply
+        receive(roster)
+        popup({ "", "player", "In Combat" }) -- so this asks again
+        local start = os.clock()
+        receive(reply)
+        spent = spent + os.clock() - start
+    end
+    check("CPU time: strategy reply", spent * 1000 / 200, 1, "ms")
+
     receive(roster)
     check("allocated: another addon's submenu", allocated(function()
         UIDROPDOWNMENU_MENU_LEVEL, UIDROPDOWNMENU_MENU_VALUE = 2, "OTHER"

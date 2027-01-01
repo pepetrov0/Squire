@@ -36,6 +36,10 @@ inside it.
   | [Character]                |
   | Equip Upgrades             |
   | Talent Spec >        (c)   |
+  | [Strategies]               |
+  | In Combat >                |
+  | Out of Combat >            |
+  | While Dead >               |
   | [More]                     |
   | Town >                     |
   | Rest and Buffs >           |
@@ -44,33 +48,60 @@ inside it.
   | [Bots]                     |   (my own menu)
   |   Add Alt Bot >            |
   |   Dismiss Bot >            |   (one, or all in my group)
+  |   Unstick                  |   (all bots in my group)
+  |   Reset Everything     (d) |   (likewise)
   | Dismiss Bot                |   (a bot's menu, only for bots I added)
   +----------------------------+
 
   (a) tanks only; for the group, if it has one
   (b) healers only; likewise
   (c) one bot only: specs differ by class
+  (d) always asks first
 
   Solo: only the "Bots" section.
 
 
-THE SUBMENUS  (menus 1 and 2)
------------------------------
+THE SUBMENUS  (menus 1 and 2; strategies are in section 4)
+---------------------------------------------------------
 
-  Town                      Rest and Buffs          Death
-    Maintenance               Eat                     Release Spirit
-    Sell Junk                 Drink                   Revive at Healer
-    Sell Unneeded Items       Rebuff                  Die          (1)
-    Repair
-    Set Hearthstone Here
+  Formation >      Spread Out >         Focus Heal >              Range >
+  +-------------+  +-----------------+  +----------------------+  +----------+
+  | Chaos       |  | Enable          |  | Nobody in particular |  | Spell... |
+  | Near        |  | Disable         |  | <each group member>  |  | Heal...  |
+  | Queue       |  | Further apart   |  +----------------------+  | Shoot... |
+  | Circle      |  | Closer together |                            | Flee...  |
+  | Line        |  +-----------------+                            +----------+
+  | Shield      |
+  | Arrow       |
+  | Melee       |
+  | Far         |
+  +-------------+
 
-  Group
-    Ready Check
-    Invite Me        (2)
-    Leave Group      (3)
-    Give Me Leader   (4)
-    Reply Channel >
+  Talent Spec >          Town >                    Rest and Buffs >
+  +-------------------+  +----------------------+  +------------------+
+  | <premade specs of |  | Maintenance          |  | Eat              |
+  |  the bot's class> |  | Sell Junk            |  | Drink            |
+  +-------------------+  | Sell Unneeded Items  |  | Rebuff           |
+                         | Repair               |  +------------------+
+                         | Set Hearthstone Here |
+                         +----------------------+
 
+  Death >                 Group >                   Reply Channel >
+  +--------------------+  +----------------------+  +-----------------+
+  | Release Spirit     |  | Ready Check          |  | Whisper         |
+  | Revive at Healer   |  | Invite Me        (2) |  | Party           |
+  | Die            (1) |  | Leave Group      (3) |  | Guild           |
+  +--------------------+  | Give Me Leader   (4) |  | Raid            |
+                          | Reply Channel >      |  +-----------------+
+                          +----------------------+
+
+  Add Alt Bot >      Dismiss Bot >
+  +---------------+  +--------------------+
+  | <my offline   |  | All in my group    |
+  |  characters>  |  | <each bot I added> |
+  +---------------+  +--------------------+
+
+  ...  Range and Wait Before Attacking ask for a number
   (1) always asks first
   (2) a bot that is not in my group
   (3) asks first when it goes to every bot
@@ -99,3 +130,208 @@ THE SUBMENUS  (menus 1 and 2)
   Tank Attack and Pull are for tanks only.
   An NPC entry shows only if the NPC has that service: a turn-in or a quest
   for the bot, an innkeeper, a vendor, repairs. With none, no Squire entry.
+
+
+4. STRATEGIES  (menus 1 and 2)
+------------------------------
+
+  [ ]  a checkbox, ticked while the strategy is on
+   *   turning it on turns off the others of its kind, and closes the menu
+
+A menu shows only what the bot's class supports, and only categories with
+something in them, so no bot sees everything below. For the group, it shows
+what any bot supports, and ticked means every such bot has it on. Reset
+restores that list's defaults, and asks first for every bot. Names and
+tooltips come from Squire/Strategies.lua.
+
+A supported strategy Squire neither lists nor hides appears by its playerbots
+name in an extra "Other >" category, just above Reset.
+
+IN COMBAT
+
+  In Combat >            Fighting >
+  +-------------------+  +---------------------------+
+  | Fighting >        |  | [ ] Avoid Ground Effects  |
+  | Positioning >     |  | [ ] Watch Threat          |
+  | Movement >        |  | [ ] Single Target Only    |
+  | Class Abilities > |  | [ ] Skip Slow Casts       |
+  | Role >            |  | [ ] Use Potions           |
+  | Buffs and Auras > |  | [ ] Use Racials           |
+  | Earth Totem >     |  | [ ] Mark Targets          |
+  | Fire Totem >      |  | [ ] Wait Before Attacking |
+  | Water Totem >     |  | [ ] Focus Heal Targets    |
+  | Air Totem >       |  | [ ] Announce Target       |
+  | Curses >          |  | [ ] Passive               |
+  | Pets and Stones > |  | [ ] Pull                  |
+  | Reset             |  | [ ] Save Mana             |
+  +-------------------+  | [ ] Tanks Grab Enemies *  |
+                         | [ ] Assist on Target *    |
+                         | [ ] Spread Damage *       |
+                         +---------------------------+
+
+  Positioning >                  Movement >
+  +---------------------------+  +---------------------+
+  | [ ] Fight in Melee        |  | [ ] Follow Me *     |
+  | [ ] Keep at Range         |  | [ ] Hold Position * |
+  | [ ] Attack from Behind    |  | [ ] Run Away *      |
+  | [ ] Face Enemy Away       |  | [ ] Guard a Spot *  |
+  | [ ] Pull Back             |  +---------------------+
+  | [ ] Kite                  |
+  | [ ] Flee from Adds        |
+  | [ ] Hold Formation        |
+  | [ ] Move Out of the Group |
+  +---------------------------+
+
+  Class Abilities >            Role >
+  +-------------------------+  +------------------------+
+  | [ ] Area Attacks        |  | [ ] Tank Rotation *    |
+  | [ ] Crowd Control       |  | [ ] Damage Rotation *  |
+  | [ ] Use Cooldowns       |  | [ ] Healing Rotation * |
+  | [ ] Healers Deal Damage |  | [ ] Off-Heal           |
+  | [ ] Blanket Heals       |  | [ ] Melee Rotation *   |
+  | [ ] Tranquility         |  | [ ] Caster Rotation *  |
+  | [ ] Feral Charge        |  | [ ] Holy Damage *      |
+  | [ ] Weave Traps         |  +------------------------+
+  | [ ] Firestarter         |
+  | [ ] Demon Charge        |
+  | [ ] Use Stealth         |
+  | [ ] Stealth Attacks     |
+  | [ ] Damage Debuffs      |
+  | [ ] Shadow Debuffs      |
+  | [ ] Shadow Area Attacks |
+  | [ ] Frost Area Attacks  |
+  | [ ] Unholy Area Attacks |
+  | [ ] Dispel and Cure     |
+  +-------------------------+
+
+  Buffs and Auras >                   Earth Totem >
+  +--------------------------------+  +-------------------------+
+  | [ ] Threat Buff                |  | [ ] Strength of Earth * |
+  | [ ] Mana Buff *                |  | [ ] Stoneskin *         |
+  | [ ] Damage Buff *              |  | [ ] Tremor *            |
+  | [ ] Speed Buff *               |  | [ ] Earthbind *         |
+  | [ ] Nature Resistance Aspect * |  +-------------------------+
+  | [ ] Devotion Aura *            |
+  | [ ] Retribution Aura *         |
+  | [ ] Concentration Aura *       |
+  | [ ] Shadow Resistance *        |
+  | [ ] Frost Resistance Aura *    |
+  | [ ] Fire Resistance Aura *     |
+  | [ ] Blessing of Might *        |
+  | [ ] Blessing of Wisdom *       |
+  | [ ] Blessing of Kings *        |
+  | [ ] Blessing of Sanctuary *    |
+  +--------------------------------+
+
+  Fire Totem >                Water Totem >
+  +------------------------+  +-----------------------+
+  | [ ] Searing *          |  | [ ] Healing Stream *  |
+  | [ ] Magma *            |  | [ ] Mana Spring *     |
+  | [ ] Flametongue *      |  | [ ] Cleansing *       |
+  | [ ] Totem of Wrath *   |  | [ ] Fire Resistance * |
+  | [ ] Frost Resistance * |  +-----------------------+
+  +------------------------+
+
+  Air Totem >                  Curses >              Pets and Stones >
+  +-------------------------+  +------------------+  +--------------------+
+  | [ ] Wrath of Air *      |  | [ ] Agony *      |  | [ ] Look After Pet |
+  | [ ] Windfury *          |  | [ ] Elements *   |  +--------------------+
+  | [ ] Nature Resistance * |  | [ ] Doom *       |
+  | [ ] Grounding *         |  | [ ] Exhaustion * |
+  +-------------------------+  | [ ] Tongues *    |
+                               | [ ] Weakness *   |
+                               +------------------+
+
+OUT OF COMBAT
+
+  Out of Combat >           Fighting >
+  +----------------------+  +--------------------------+
+  | Fighting >           |  | [ ] Save Mana            |
+  | Movement >           |  | [ ] Tanks Grab Enemies * |
+  | Everyday >           |  | [ ] Assist on Target *   |
+  | Quests and Hunting > |  | [ ] Spread Damage *      |
+  | Players >            |  +--------------------------+
+  | Class Abilities >    |
+  | Buffs and Auras >    |
+  | Pets and Stones >    |
+  | Reset                |
+  +----------------------+
+
+  Movement >               Everyday >
+  +---------------------+  +--------------------------+
+  | [ ] Follow Me *     |  | [ ] Eat and Drink        |
+  | [ ] Hold Position * |  | [ ] Loot                 |
+  | [ ] Run Away *      |  | [ ] Gather               |
+  | [ ] Guard a Spot *  |  | [ ] Point Out Nodes      |
+  | [ ] Return to Spot  |  | [ ] Tidy Bags on Its Own |
+  | [ ] Make Room       |  | [ ] Chatter and Emotes   |
+  | [ ] Wander          |  | [ ] Click the Bobber     |
+  | [ ] Sit When Idle   |  | [ ] Keep Fishing         |
+  | [ ] Use Mount       |  | [ ] World Buffs          |
+  | [ ] Click to Move   |  | [ ] Rebuff on Request    |
+  +---------------------+  | [ ] Answer Ready Checks  |
+                           +--------------------------+
+
+  Quests and Hunting >           Players >
+  +---------------------------+  +--------------------------+
+  | [ ] Handle Quests *       |  | [ ] Accept Duels         |
+  | [ ] Accept Every Quest *  |  | [ ] Attack Enemy Players |
+  | [ ] Hunt on Its Own       |  +--------------------------+
+  | [ ] Aggressive            |
+  | [ ] Attack Tagged Enemies |
+  +---------------------------+
+
+  Class Abilities >        Buffs and Auras >
+  +---------------------+  +--------------------------------+
+  | [ ] Dispel and Cure |  | [ ] Keep Buffs Up              |
+  +---------------------+  | [ ] Threat Buff                |
+                           | [ ] Mana Buff *                |
+                           | [ ] Damage Buff *              |
+                           | [ ] Speed Buff *               |
+                           | [ ] Nature Resistance Aspect * |
+                           | [ ] Devotion Aura *            |
+                           | [ ] Retribution Aura *         |
+                           | [ ] Concentration Aura *       |
+                           | [ ] Shadow Resistance *        |
+                           | [ ] Frost Resistance Aura *    |
+                           | [ ] Fire Resistance Aura *     |
+                           | [ ] Blessing of Might *        |
+                           | [ ] Blessing of Wisdom *       |
+                           | [ ] Blessing of Kings *        |
+                           | [ ] Blessing of Sanctuary *    |
+                           +--------------------------------+
+
+  Pets and Stones >
+  +--------------------------+
+  | [ ] Look After Pet       |
+  | [ ] Summon Imp *         |
+  | [ ] Summon Voidwalker *  |
+  | [ ] Summon Succubus *    |
+  | [ ] Summon Felhunter *   |
+  | [ ] Summon Felguard *    |
+  | [ ] Soulstone Itself *   |
+  | [ ] Soulstone Me *       |
+  | [ ] Soulstone the Tank * |
+  | [ ] Soulstone a Healer * |
+  | [ ] Use Firestone *      |
+  | [ ] Use Spellstone *     |
+  +--------------------------+
+
+WHILE DEAD
+
+  While Dead >
+  +----------------------------+
+  | [ ] Recover by Itself      |
+  | [ ] Follow Me as a Ghost * |
+  | [ ] Stay Where It Died *   |
+  | Reset                      |
+  +----------------------------+
+
+HIDDEN  (no checkbox anywhere; the list is SquireHidden)
+
+  Dungeon, raid and battleground tactics   set automatically on entering
+  Spec rotations                           use Talent Spec
+  Chat, default, react, class upkeep       the bot needs them
+  Debug, custom                            for server developers
+  Roaming, dungeon finder, guild and the   for bots that live on their own
+  like

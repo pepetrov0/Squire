@@ -2,7 +2,7 @@
 
 How the addon (`Squire/`) and the module (`mod-squire/`) talk. **Any change to a message, its fields or its rules must update this file in the same change.**
 
-Code: `Squire/Version.lua`, `Squire/Trade.lua` (`Send`, `OnMessage`), `Squire/Menu.lua` and `mod-squire/src/mod_squire.cpp` (`Handle`, `SendInventory`, `SendNpc`, `RequestBots`, `SendBots`, `Commands`).
+Code: `Squire/Version.lua`, `Squire/Trade.lua` (`Send`, `OnMessage`), `Squire/Menu.lua` and `mod-squire/src/mod_squire.cpp` (`Handle`, `SendInventory`, `SendNpc`, `RequestBots`, `SendBots`, `SendStrategies`, `HandleStrategy`, `Commands`).
 
 ## Transport
 
@@ -20,7 +20,7 @@ Addon messages only, never visible chat. The prefix is `SQUIRE`. A message trave
 
 ## Payload format
 
-A verb, then space-separated decimal integers. The only text is the name that ends a `bot` or `spec` message.
+A verb, then space-separated decimal integers. The only text is the name that ends a `bot`, `spec` or `strat` message, and the strategy names in `has` and `on`.
 
 ## Version
 
@@ -53,6 +53,9 @@ These work outside a trade. `guid` is the low part of a character's GUID.
 | `focus <guid> <target>` | `focus heal +<name>`, which adds that group member to the bot's focus targets, or `focus heal clear` for `0`. |
 | `specs <guid>` | Reply with `specs <guid> <class>` (the class id, `0` if there are no specs to list), a `spec <n> <name>` for each premade spec of the bot's class, and `specs end`. No `spec` messages if the player may not command the bot. |
 | `spec <guid> <n>` | `talents spec <name>` of that spec. |
+| `strats <guid>` | Reply with the strategies of the bot, or for `0` of the group's bots, see [Strategies](#strategies). |
+| `strat <guid> <state> <0\|1> <name>` | Turn strategy `name` off or on in `state`: 1 combat, 2 non-combat, 3 dead. Ignored for a bot whose class does not support that exact name. |
+| `stratreset <guid> <state>` | Restore that state's default strategies. Dead gets `dead`, `chat`, `default` and `follow` turned on. |
 | `add <guid>` | Same as `.playerbots bot add`; playerbots checks that the player may add the character. |
 | `remove <guid>` | Same as `.playerbots bot remove`; only bots the player added. `0` means every added bot in the player's group. |
 
@@ -60,7 +63,20 @@ These work outside a trade. `guid` is the low part of a character's GUID.
 
 Choices: `formation` chaos, near, queue, circle, line, shield, arrow, melee, far; `disperse` enable, disable, increase, decrease; `chat` whisper, party, guild, raid.
 
-Commands without an argument, where the playerbots command differs from the verb: `tankattack` (tank attack), `maxdps` (max dps), `accept` (accept *), `sellgray` (s gray), `sellvendor` (s vendor), `upgrade` (equip upgrade), `giveleader` (give leader). The others are sent as named: `follow`, `stay`, `flee`, `runaway`, `summon`, `attack`, `pull`, `grind`, `home`, `talk`, `repair`, `maintenance`, `release`, `revive`, `eat`, `drink`, `wipe`, `ready`, `rebuff`, `invite`, `leave`.
+### Strategies
+
+The reply to `strats <guid>` is, in this order:
+
+1. `strats <guid>`.
+2. `has <names>`: comma-separated strategy names the bot's class supports, over as many messages as needed. For the group, what any bot supports.
+3. `on <state> <names>`: those active in `state`, likewise. For the group, those every supporting bot has on.
+4. `strats end`.
+
+Bots the player may not command count for nothing, and so does `0` from a non-leader. Names are playerbots strategy names; `Squire/Strategies.lua` gives them labels, lists the ones it hides, and any it does not know are still listed.
+
+`strat` and `stratreset` change the bot's engine directly and save it, rather than sending a chat command, so they work on a bot with `chat` off. The bot does not answer them in chat.
+
+Commands without an argument, where the playerbots command differs from the verb: `tankattack` (tank attack), `maxdps` (max dps), `accept` (accept *), `sellgray` (s gray), `sellvendor` (s vendor), `upgrade` (equip upgrade), `giveleader` (give leader), `unstick` (reset), `resetai` (reset botAI). The others are sent as named: `follow`, `stay`, `flee`, `runaway`, `summon`, `attack`, `pull`, `grind`, `home`, `talk`, `repair`, `maintenance`, `release`, `revive`, `eat`, `drink`, `wipe`, `ready`, `rebuff`, `invite`, `leave`.
 
 The bot answers a command in chat as it normally would.
 
@@ -78,7 +94,7 @@ The `npc` reply is `npc`, then `npc <guid> <services>` per commandable bot of th
 
 The addon sends `npc` when the target changes to a friendly NPC that no player controls while the group has a commandable bot, when the first such bot appears in the roster, and when that target's menu opens. A target's menu offers an NPC command only if the last reply has its service.
 
-The addon asks a second after `PLAYER_ENTERING_WORLD`, `PARTY_MEMBERS_CHANGED` or `RAID_ROSTER_UPDATE`, and when a player's unit menu opens, so a menu shows the last reply. It listens from a `bots`, `specs` or `npc` request until the reply ends, so all three are always answered, with an empty list if need be. The roster reply may arrive after the reply to a later request.
+The addon asks a second after `PLAYER_ENTERING_WORLD`, `PARTY_MEMBERS_CHANGED` or `RAID_ROSTER_UPDATE`, and when a player's unit menu opens, so a menu shows the last reply. It listens from a `bots`, `specs`, `strats` or `npc` request until the reply ends, so all four are always answered, with an empty list if need be. The roster reply may arrive after the reply to a later request.
 
 ## Numbering
 
