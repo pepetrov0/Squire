@@ -1,3 +1,4 @@
+#include "AiFactory.h"
 #include "AiObjectContext.h"
 #include "Bag.h"
 #include "Chat.h"
@@ -25,7 +26,7 @@
 namespace
 {
 std::string const PREFIX = "SQUIRE\t";
-uint32 const VERSION = 1004; // of the protocol; the addon refuses any other, so bump both together
+uint32 const VERSION = 1006; // of the protocol; the addon refuses any other, so bump both together
 
 void Send(Player* player, std::string const& message)
 {
@@ -126,12 +127,14 @@ PlayerbotAI* CommandableAI(Player* player, Player* bot)
     return botAI && botAI->GetSecurity()->CheckLevelFor(PLAYERBOT_SECURITY_ALLOW_ALL, true, player) ? botAI : nullptr;
 }
 
-// The roster flags for what a bot does: 4 tank, 8 healer, 16 favours someone when healing.
+// The roster flags for what a bot does: 4 tank, 8 healer, 16 favours someone when healing, and 32 times
+// its talent tree, counted from 1.
 uint32 Roles(PlayerbotAI* botAI)
 {
     return (botAI->ContainsStrategy(STRATEGY_TYPE_TANK) ? 4 : 0) |
         (botAI->ContainsStrategy(STRATEGY_TYPE_HEAL) ? 8 : 0) |
-        (botAI->HasStrategy("focus heal targets", BOT_STATE_COMBAT) ? 16 : 0);
+        (botAI->HasStrategy("focus heal targets", BOT_STATE_COMBAT) ? 16 : 0) |
+        (32 * (AiFactory::GetPlayerSpecTab(botAI->GetBot()) + 1));
 }
 
 // What the NPC can do for the bot: 1 take a turn-in, 2 give a quest, 4 buy, 8 repair, 16 be its home.
@@ -269,6 +272,23 @@ std::vector<PlayerbotAI*> Bots(Player* player, uint32 guid)
     return bots;
 }
 
+// The premade talent specs of the bot's class, numbered from 1.
+void SendSpecs(Player* player, uint32 guid)
+{
+    // A bot that cannot be commanded has no specs, so "specs" still gets its reply. No specs means no
+    // class either: it is not this player's to ask about.
+    Player* bot = ObjectAccessor::FindPlayerByLowGUID(guid);
+    uint32 count = 0;
+    if (CommandableAI(player, bot))
+        while (count < MAX_SPECNO && !sPlayerbotAIConfig.PremadeSpecName[bot->getClass()][count].empty())
+            ++count;
+
+    Send(player, Acore::StringFormat("specs {} {}", guid, count ? uint32(bot->getClass()) : 0));
+    for (uint32 i = 0; i < count; ++i)
+        Send(player, Acore::StringFormat("spec {} {}", i + 1, sPlayerbotAIConfig.PremadeSpecName[bot->getClass()][i]));
+    Send(player, "specs end");
+}
+
 // "reset" does what "reset botAI" does, and "strat" turns one strategy on or off. These change the
 // engine directly, not by chat command, so they take effect in the order they are sent.
 void Reset(Player* player, uint32 guid)
@@ -349,6 +369,14 @@ void Handle(Player* player, std::string const& request)
         std::string command;
         if (in >> guid >> std::ws && std::getline(in, command))
             CommandBots(player, guid, command);
+        return;
+    }
+
+    if (verb == "specs")
+    {
+        uint32 guid = 0;
+        if (in >> guid)
+            SendSpecs(player, guid);
         return;
     }
 

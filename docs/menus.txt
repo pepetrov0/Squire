@@ -2,7 +2,8 @@ SQUIRE MENUS
 ============
 
 Every unit menu gets one "Squire >" entry, first below the name; everything is
-inside it: one flat list, one click each, no further submenus or dialogs.
+inside it: one flat list, one click each, no dialogs. The one further submenu is
+Specialization.
 
 
   A bot                        Me, as leader               [Name] = heading
@@ -13,14 +14,17 @@ inside it: one flat list, one click each, no further submenus or dialogs.
   | Fall Back                | | Add <character>          |
   | Summon to Me             | | Dismiss <bot>        (d) |
   | [Combat]                 | | Dismiss All          (e) |
+  | Role >               (j) |
   | Heal Me First        (a) | +--------------------------+
   | [Recovery]               |  Enemy target      Friendly NPC
   | Rest and Rebuff          | +----------------+ +----------------------+
   | Release Spirit       (b) | | Attack         | | Run Errands      (h) |
   | Revive at Healer     (c) | | Tank Attack (g)| | Set Hearthstone Here |
-  | [Manage]                 | | Pull        (g)| +----------------------+
+  | [Character]              | | Pull        (g)| +----------------------+
   | Equip Upgrades           | +----------------+
   | Maintenance              |
+  | Specialization >     (i) |
+  | [Manage]                 |
   | Use Recommended Settings |
   | Dismiss Bot          (f) |
   +--------------------------+
@@ -33,6 +37,11 @@ inside it: one flat list, one click each, no further submenus or dialogs.
   (g) if the group has a tank
   (h) turns in and accepts quests, equips upgrades, then sells junk and
       repairs, each bot what the NPC offers it
+  (i) one bot only, as specs differ by class: its premade specs under [PvE]
+      and [PvP], by talent tree ("Holy", "Beast Mastery"; druids have "Feral
+      (Bear)" and "Feral (Cat)"). Specs Squire does not know are left out
+  (j) one bot only, by its talent tree: see ROLE. A tree with a single role
+      has no Role entry
 
 Solo, my own menu has only the "Manage" section, without recommended settings. Target entries send every bot.
 An NPC entry shows only if the NPC has that service; with none, no Squire entry.
@@ -48,3 +57,15 @@ Deletes the bot's saved settings ("reset botAI"), then turns on:
   tanks     grab enemies
   healers   save mana, dispel and cure
   others    assist on target, watch threat
+
+
+ROLE
+----
+
+Changes combat strategies only, not talents or gear.
+
+  holy paladin, discipline and holy priest,
+  restoration shaman and druid               Heal, Heal + DPS
+  retribution paladin                        DPS, DPS + Heal
+  feral druid                                DPS, DPS + Heal (as a cat), Tank
+  every other tree                           no Role entry

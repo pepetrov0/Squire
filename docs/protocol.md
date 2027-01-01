@@ -2,7 +2,7 @@
 
 How the addon (`Squire/`) and the module (`mod-squire/`) talk. **Any change to a message, its fields or its rules must update this file in the same change.**
 
-Code: `Squire/Version.lua`, `Squire/Trade.lua` (`Send`, `OnMessage`), `Squire/Menu.lua` and `mod-squire/src/mod_squire.cpp` (`Handle`, `SendInventory`, `SendNpc`, `RequestBots`, `SendBots`, `Reset`, `ChangeStrategy`, `CommandBots`).
+Code: `Squire/Version.lua`, `Squire/Trade.lua` (`Send`, `OnMessage`), `Squire/Menu.lua` and `mod-squire/src/mod_squire.cpp` (`Handle`, `SendInventory`, `SendNpc`, `RequestBots`, `SendBots`, `SendSpecs`, `Reset`, `ChangeStrategy`, `CommandBots`).
 
 ## Transport
 
@@ -20,7 +20,7 @@ Addon messages only, never visible chat. The prefix is `SQUIRE`. A message trave
 
 ## Payload format
 
-A verb, then space-separated decimal integers. The only text is the command that ends a `cmd` message and the name that ends a `bot` or `strat` message.
+A verb, then space-separated decimal integers. The only text is the command that ends a `cmd` message and the name that ends a `bot`, `spec` or `strat` message.
 
 ## Version
 
@@ -47,6 +47,7 @@ These work outside a trade. `guid` is the low part of a character's GUID.
 | `bots` | Reply with the roster. |
 | `npc` | Reply with what the player's target offers the group's bots. |
 | `cmd <guid> <command>` | Give that bot the rest of the message as a playerbots command, as if whispered, spaced out as [below](#spacing). |
+| `specs <guid>` | Reply with `specs <guid> <class>` (the class id, `0` if there are no specs to list), a `spec <n> <name>` for each premade spec of the bot's class, and `specs end`. No `spec` messages if the player may not command the bot. The addon picks one with `cmd <guid> talents spec <name>`. |
 | `reset <guid>` | What `reset botAI` does: delete the bot's saved settings and restore its default strategies. |
 | `strat <guid> <state> <0\|1> <name>` | Turn strategy `name` off or on in `state`: 1 combat, 2 non-combat, 3 dead. Ignored for a bot whose class does not support that exact name. |
 | `add <guid>` | Same as `.playerbots bot add`; playerbots checks that the player may add the character. |
@@ -62,7 +63,7 @@ A bot orders commands it receives together as it likes. The module therefore han
 
 `reset` and `strat` change the bot's engine directly, not by chat command, so they take effect in the order sent and work on a bot with `chat` off. The bot does not answer them in chat. Names are playerbots strategy names.
 
-The roster reply is `bots`, then `bot <guid> <flags> <name>` per character, then `bots end`. `flags` is the sum of `1` (the player may command it: a group member, or a bot they added), `2` (added by the player), `4` (tank), `8` (healer) and `16` (has focus heal targets), taken from the bot's active strategies; only a commandable bot has them. `0` is an offline character on the player's account, listed only if playerbots allows account bots.
+The roster reply is `bots`, then `bot <guid> <flags> <name>` per character, then `bots end`. `flags` is the sum of `1` (the player may command it: a group member, or a bot they added), `2` (added by the player), `4` (tank), `8` (healer) and `16` (has focus heal targets), taken from the bot's active strategies, plus `32` times the number of its talent tree (1 to 3, in the client's order); only a commandable bot has them. `0` is an offline character on the player's account, listed only if playerbots allows account bots.
 
 The `npc` reply is `npc`, then `npc <guid> <services>` per commandable bot of the group for which the target is of any use, then `npc end`. The target is the player's server-side selection; without a creature or a group the reply is empty. `services` is the sum of:
 
@@ -76,7 +77,7 @@ The `npc` reply is `npc`, then `npc <guid> <services>` per commandable bot of th
 
 The addon sends `npc` when the target changes to a friendly NPC that no player controls while the group has a commandable bot, when the first such bot appears in the roster, and when that target's menu opens. A target's menu offers an NPC command only if the last reply has its service.
 
-The addon asks a second after `PLAYER_ENTERING_WORLD`, `PARTY_MEMBERS_CHANGED` or `RAID_ROSTER_UPDATE`, and when a player's unit menu opens, so a menu shows the last reply. It listens from a `bots` or `npc` request until the reply ends, so both are always answered, with an empty list if need be. The roster reply may arrive after the reply to a later request. Recommended settings are a `reset`, a `bots`, and then `strat` messages once the roster shows the roles the bots have after the reset.
+The addon asks a second after `PLAYER_ENTERING_WORLD`, `PARTY_MEMBERS_CHANGED` or `RAID_ROSTER_UPDATE`, and when a player's unit menu opens, so a menu shows the last reply. It listens from a `bots`, `specs` or `npc` request until the reply ends, so all three are always answered, with an empty list if need be. The roster reply may arrive after the reply to a later request. Recommended settings are a `reset`, a `bots`, and then `strat` messages once the roster shows the roles the bots have after the reset.
 
 ## Numbering
 

@@ -1,8 +1,8 @@
 -- Bot actions in the unit menus, under one Squire entry: a bot's own menu acts on it, mine (as
 -- leader) on the whole group, and a target's on every bot. One flat list, one click per entry, no
--- dialogs.
--- The submenu is filled and shown here, in the client's own dropdown list, when the mouse enters
--- its entry. Menus and rosters are rebuilt often, so buttons carry plain values and nothing is built
+-- dialogs. The submenus inside it are Role and Specialization.
+-- Both are filled and shown here, in the client's own dropdown lists, when the mouse enters their
+-- entry; 3.3.5 unit menus break on a third level of their own. Menus and rosters are rebuilt often, so buttons carry plain values and nothing is built
 -- per button.
 --
 -- A command is { playerbots command, label, help }. What a bot is told is decided here, not by the
@@ -11,6 +11,7 @@
 --   npc            offered in a target's menu only if the NPC has this service for the bot
 --   also           { command, ... } sent after the first
 --   run(guid)      does something else than send the command
+--   fill           fill(level, guid) adds the entries of its submenu
 
 local function InGroup() return GetNumRaidMembers() > 0 or GetNumPartyMembers() > 0 end
 
@@ -23,7 +24,8 @@ end
 local bots, spare, incoming = {}, {}, nil
 local services = {} -- [guid] = what my target offers that bot, see the protocol
 
--- Flags: 1 may command, 2 added by me, 4 tank, 8 healer, 16 favours someone when healing, 0 my offline character (or not in the roster).
+-- Flags: 1 may command, 2 added by me, 4 tank, 8 healer, 16 favours someone when healing, 32 times the
+-- talent tree (1 to 3), 0 my offline character (or not in the roster).
 local function Flags(guid) return bots[guid] and tonumber(strmatch(bots[guid], "^bot %d+ (%d+)")) or 0 end
 local function Name(guid) return bots[guid] and strmatch(bots[guid], "(%S+)$") or "" end
 local function Has(flags, bit) return flags % (bit * 2) >= bit end
@@ -53,6 +55,9 @@ local function Role(bit)
     end
 end
 local Commandable, Tank, Healer, Focused = Role(1), Role(4), Role(8), Role(16)
+
+local FillSpecs, FillRoles -- defined below
+local class -- of the bot whose menu is open, such as "PALADIN"
 
 local function Tell(guid, command) SquireSend("cmd " .. guid .. " " .. command) end
 
@@ -125,6 +130,58 @@ local function FinishRecommend()
     DEFAULT_CHAT_FRAME:AddMessage("|cff33ff99Squire|r applied the recommended settings.")
 end
 
+-- The roles of a talent tree, by class and the tree's number. A tree with one role is left out.
+local ROLE_SETS = {
+    DRUID = { [2] = "feral", [3] = "healer" },
+    PALADIN = { [1] = "healer", [3] = "retribution" },
+    PRIEST = { [1] = "healer", [2] = "healer" },
+    SHAMAN = { [3] = "healer" },
+}
+local ROLES = {
+    healer = { "heal", "healdps" },
+    retribution = { "dps", "offheal" },
+    feral = { "dps", "offheal", "tank" },
+}
+local LABELS = {
+    heal = { "Heal", "Only heal." },
+    healdps = { "Heal + DPS", "Heal, and deal damage when nobody needs healing." },
+    dps = { "DPS", "Deal damage." },
+    offheal = { "DPS + Heal", "Deal damage, and heal when someone needs it." },
+    tank = { "Tank", "Hold the enemies' attention." },
+}
+
+local function RoleSet(guid)
+    local sets = ROLE_SETS[class]
+    return sets and sets[math.floor(Flags(guid) / 32)]
+end
+
+local function Strategy(guid, state, on, name) SquireSend("strat " .. guid .. " " .. state .. " " .. on .. " " .. name) end
+
+local function PickRole(_, guid, role)
+    local set, tank = RoleSet(guid), role == "tank"
+    if set == "healer" then
+        Strategy(guid, 1, role == "healdps" and 1 or 0, "healer dps")
+    elseif set == "retribution" then
+        Strategy(guid, 1, 1, role == "offheal" and "offheal" or "ret")
+    else
+        -- A druid's off-healing is an extra on top of cat.
+        if role ~= "offheal" then Strategy(guid, 1, 0, "offheal") end
+        Strategy(guid, 1, 1, tank and "tank" or "cat")
+        if role == "offheal" then Strategy(guid, 1, 1, "offheal") end
+        if tank then Strategy(guid, 1, 1, "pull") end
+        Strategy(guid, 1, tank and 1 or 0, "pull back")
+        Strategy(guid, 1, tank and 1 or 0, "tank face")
+        local assist = tank and "tank assist" or "dps assist"
+        Strategy(guid, 1, 1, assist)
+        Strategy(guid, 2, 1, assist)
+        -- The menu shows the last roster, so mark the new role until the next one.
+        local flags = Flags(guid)
+        flags = flags - (Has(flags, 4) and 4 or 0) + (tank and 4 or 0)
+        bots[guid] = "bot " .. guid .. " " .. flags .. " " .. Name(guid)
+    end
+    CloseDropDownMenus()
+end
+
 -- Marks the healers' roster entries, so the menu offers the way back before the next roster.
 local function SetFocused(guid, on)
     EachBot(function(bot)
@@ -154,6 +211,9 @@ local ACTIONS = {
         { "summon", "Summon to Me", "Teleport to where I am." },
     },
     { "Combat",
+        { "role", "Role", "Choose what it does in a fight.",
+            when = function(guid) return guid ~= 0 and RoleSet(guid) ~= nil end,
+            fill = function(...) FillRoles(...) end },
         -- One line: only one of these two applies.
         { "focus heal", "Heal Me First", "Healers look after me before others.",
             when = function(guid) return Healer(guid) and not Focused(guid) end,
@@ -174,9 +234,13 @@ local ACTIONS = {
             when = AnyBot(function(unit) return UnitIsDead(unit) and not UnitIsGhost(unit) end) },
         { "revive", "Revive at Healer", "Revive at the spirit healer.", when = AnyBot(function(unit) return UnitIsGhost(unit) end) },
     },
-    { "Manage",
+    { "Character",
         { "equip upgrade", "Equip Upgrades", "Equip better gear from the bags." },
         { "maintenance", "Maintenance", "Restock, repair and catch up on upkeep, if the server allows it." },
+        { "specs", "Specialization", "Switch to one of the premade specs for its class.",
+            when = function(guid) return guid ~= 0 end, fill = function(...) FillSpecs(...) end },
+    },
+    { "Manage",
         { "reset botAI", "Use Recommended Settings",
             "Delete saved settings, then set sensible strategies for each bot's role.", run = Recommend },
     },
@@ -199,6 +263,21 @@ local function AskServices()
         Request("npc")
     end
 end
+
+-- playerbots names specs like "resto pve". Only these are offered, so a server's custom ones are not.
+-- Bear and cat share the Feral tree.
+local SPECS = { affli = "Affliction", arcane = "Arcane", arms = "Arms", as = "Assassination", balance = "Balance",
+    bear = "Feral (Bear)", blood = "Blood", bm = "Beast Mastery", cat = "Feral (Cat)", combat = "Combat",
+    demo = "Demonology", destro = "Destruction", disc = "Discipline", ele = "Elemental", enh = "Enhancement",
+    fire = "Fire", frost = "Frost", fury = "Fury", holy = "Holy", mm = "Marksmanship", prot = "Protection",
+    resto = "Restoration", ret = "Retribution", shadow = "Shadow", subtlety = "Subtlety", surv = "Survival",
+    unholy = "Unholy" }
+local MODES = { "pve", "pvp" }
+local HEADINGS = { pve = "PvE", pvp = "PvP" }
+
+local ShowSpecs -- defined below
+local specNames = {} -- [guid] = { pve = { playerbots name, ... }, pvp = ... }, until the next unit menu
+local specs -- the reply being received: { guid, names }
 
 -- Roster events come in bursts and each request queries the database, so wait a second.
 local delay = CreateFrame("Frame")
@@ -233,18 +312,26 @@ events:SetScript("OnEvent", function(_, event, prefix, message, _, sender)
         incoming = wipe(spare)
     elseif message == "npc" then
         wipe(services)
-    elseif message == "bots end" or message == "npc end" then
+    elseif message == "bots end" or message == "npc end" or message == "specs end" then
         if message == "bots end" and incoming then
             local had = Commandable(0)
             bots, spare, incoming = incoming, bots, nil
             if not had then AskServices() end -- a target picked before I had bots
             if applying then FinishRecommend() end
+        elseif message == "specs end" and specs then
+            ShowSpecs(specs[1], specs[2])
+            specs = nil
         end
         pending = pending - 1
         if pending <= 0 then
             pending = 0
             events:UnregisterEvent("CHAT_MSG_ADDON")
         end
+    elseif strmatch(message, "^specs %d+ %d+$") then
+        specs = { tonumber(strmatch(message, "%d+")), { pve = {}, pvp = {} } }
+    elseif specs and strmatch(message, "^spec ") then
+        local name, spec, mode = strmatch(message, "^spec %d+ ((.-) (pv[ep]))$")
+        if SPECS[spec] then specs[2][mode][#specs[2][mode] + 1] = name end
     elseif strmatch(message, "^npc ") then
         local guid, offered = strmatch(message, "^npc (%d+) (%d+)$")
         if guid then services[tonumber(guid)] = tonumber(offered) end
@@ -315,6 +402,101 @@ local function ServesAny(commands, guid)
     return false
 end
 
+-- Shows the entry's fill(level, arg) beside it.
+local function Cascade(button)
+    local parent = button:GetParent()
+    local level = parent:GetID() + 1
+    CloseDropDownMenus(level)
+    -- The third list may not exist yet. Only AddButton creates it securely: calling
+    -- UIDropDownMenu_CreateFrames here taints the client's menus and blocks Set Focus. An entry
+    -- without text is the one it accepts on a new list.
+    wipe(info)
+    UIDropDownMenu_AddButton(info, level)
+    local name = "DropDownList" .. level
+    local list = _G[name]
+    list.numButtons, list.maxWidth = 0, 0
+    for i = 1, UIDROPDOWNMENU_MAXBUTTONS do _G[name .. "Button" .. i]:Hide() end
+
+    added = 0
+    button.arg1(level, button.arg2)
+    if added == 0 then Add(level, "None") end
+    Skin(level)
+
+    _G[name .. "Backdrop"]:Hide()
+    _G[name .. "MenuBackdrop"]:Show()
+    list:SetScale(parent:GetScale())
+    list:ClearAllPoints()
+    list:SetPoint("TOPLEFT", button, "TOPRIGHT", 0, 14)
+    list:Show()
+    -- Flip at the screen edges, as the client does.
+    local left, up = list:GetRight() > GetScreenWidth(), list:GetBottom() < 0
+    if left or up then
+        local v, h, other = up and "BOTTOM" or "TOP", left and "RIGHT" or "LEFT", left and "LEFT" or "RIGHT"
+        list:ClearAllPoints()
+        list:SetPoint(v .. h, button, v .. other, 0, up and -14 or 14)
+    end
+end
+
+-- The client reuses its buttons, so each is hooked once and checks what it currently is.
+local hooked = {}
+local function OnEnter(button)
+    if button.func == Cascade then Cascade(button) end
+end
+
+-- An entry with a submenu. Not a hasArrow one: the client's opener would write
+-- UIDROPDOWNMENU_MENU_LEVEL tainted, which blocks Set Focus.
+local function AddSubmenu(level, text, help, fill, arg)
+    wipe(info)
+    info.text, info.notCheckable, info.keepShownOnClick = text, 1, 1
+    info.func, info.arg1, info.arg2 = Cascade, fill, arg
+    if help then info.tooltipTitle, info.tooltipText, info.tooltipOnButton = text, help, 1 end
+    info.icon = "Interface\\ChatFrame\\ChatFrameExpandArrow"
+    added = added + 1
+    UIDropDownMenu_AddButton(info, level)
+    local list = _G["DropDownList" .. level]
+    local button = _G["DropDownList" .. level .. "Button" .. list.numButtons]
+    if not hooked[button] then
+        hooked[button] = true
+        button:HookScript("OnEnter", OnEnter)
+    end
+end
+
+function FillRoles(level, guid)
+    for _, role in ipairs(ROLES[RoleSet(guid)]) do Add(level, LABELS[role][1], LABELS[role][2], PickRole, guid, role) end
+end
+
+local function PickSpec(_, guid, name)
+    Tell(guid, "talents spec " .. name)
+    CloseDropDownMenus()
+end
+
+local waiting -- the guid whose submenu says "Loading..."
+
+function FillSpecs(level, guid)
+    local names = specNames[guid]
+    if not names then
+        waiting = guid
+        Add(level, "Loading...")
+        Request("specs " .. guid)
+        return
+    end
+    for _, mode in ipairs(MODES) do
+        if #names[mode] > 0 then Add(level, HEADINGS[mode]) end
+        for _, name in ipairs(names[mode]) do
+            Add(level, SPECS[strsub(name, 1, -5)], nil, PickSpec, guid, name)
+        end
+    end
+end
+
+-- Refills the submenu if the mouse is still on its entry.
+function ShowSpecs(guid, names)
+    specNames[guid] = names
+    local list = DropDownList3 -- Squire, then this
+    if waiting ~= guid or not (list and list:IsShown()) then return end
+    local _, button = list:GetPoint()
+    if button and button.func == Cascade and button.arg2 == guid then Cascade(button) end
+end
+
 local function AddActions(guid)
     for _, group in ipairs(ACTIONS) do
         local titled = false
@@ -323,7 +505,11 @@ local function AddActions(guid)
             if Applies(command, guid) then
                 if not titled then Add(2, group[1]) end
                 titled = true
-                Add(2, command[2], command[3], Run, command, guid)
+                if command.fill then
+                    AddSubmenu(2, command[2], command[3], command.fill, guid)
+                else
+                    Add(2, command[2], command[3], Run, command, guid)
+                end
             end
         end
     end
@@ -418,6 +604,8 @@ local function Offer(unit, fill)
 
     if flags > 0 then
         if fill then
+            local _, token = UnitClass(unit)
+            class = token
             if Has(flags, 1) then AddActions(guid) end
             if Has(flags, 2) then Add(2, "Dismiss Bot", ROSTER.remove[2], OnRoster, "remove", guid) end
         end
@@ -438,54 +626,7 @@ local function Offer(unit, fill)
     end
 end
 
--- Shows the Squire submenu beside its entry.
-local function Cascade(button)
-    local parent = button:GetParent()
-    CloseDropDownMenus(2)
-    local list = DropDownList2
-    list.numButtons, list.maxWidth = 0, 0
-    for i = 1, UIDROPDOWNMENU_MAXBUTTONS do _G["DropDownList2Button" .. i]:Hide() end
-
-    added = 0
-    Offer(button.arg1, true)
-    if added == 0 then Add(2, "None") end
-    Skin(2)
-
-    DropDownList2Backdrop:Hide()
-    DropDownList2MenuBackdrop:Show()
-    list:SetScale(parent:GetScale())
-    list:ClearAllPoints()
-    list:SetPoint("TOPLEFT", button, "TOPRIGHT", 0, 14)
-    list:Show()
-    -- Flip at the screen edges, as the client does.
-    local left, up = list:GetRight() > GetScreenWidth(), list:GetBottom() < 0
-    if left or up then
-        local v, h, other = up and "BOTTOM" or "TOP", left and "RIGHT" or "LEFT", left and "LEFT" or "RIGHT"
-        list:ClearAllPoints()
-        list:SetPoint(v .. h, button, v .. other, 0, up and -14 or 14)
-    end
-end
-
--- The client reuses its buttons, so each is hooked once and checks what it currently is.
-local hooked = {}
-local function OnEnter(button)
-    if button.func == Cascade then Cascade(button) end
-end
-
--- The entry is not a hasArrow one: the client's opener would write UIDROPDOWNMENU_MENU_LEVEL
--- tainted, which blocks Set Focus.
-local function AddEntry(unit)
-    wipe(info)
-    info.text, info.notCheckable, info.keepShownOnClick = "Squire", 1, 1
-    info.func, info.arg1 = Cascade, unit
-    info.icon = "Interface\\ChatFrame\\ChatFrameExpandArrow"
-    UIDropDownMenu_AddButton(info, 1)
-    local button = _G["DropDownList1Button" .. DropDownList1.numButtons]
-    if not hooked[button] then
-        hooked[button] = true
-        button:HookScript("OnEnter", OnEnter)
-    end
-end
+local function FillSquire(_, unit) Offer(unit, true) end
 
 -- Moves the last entry of the unit menu to just below the title. Only positions change: the
 -- client finds its buttons by index.
@@ -502,9 +643,10 @@ end
 hooksecurefunc("UnitPopup_ShowMenu", function(_, _, unit)
     if not SquireReady or UIDROPDOWNMENU_MENU_LEVEL > 1 then return end
     if Offer(unit) then
-        AddEntry(unit)
+        AddSubmenu(1, "Squire", nil, FillSquire, unit)
         MoveToTop()
     end
+    wipe(specNames)
     if unit then Request() end -- for the next time a menu opens
     if unit == "target" then AskServices() end
 end)

@@ -99,7 +99,7 @@ end
 function env.loadMenu()
     UnitPopupMenus = {}
     hooksecurefunc = function(_, f) env.hook = f end
-    UnitInRaid = nop
+    UnitInRaid, UnitClass = nop, nop
     UnitIsDead, UnitIsGhost = nop, nop
     DEFAULT_CHAT_FRAME = { AddMessage = nop }
     UnitExists, UnitCanAttack, UnitPlayerControlled = nop, nop, nop

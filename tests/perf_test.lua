@@ -152,7 +152,7 @@ local function menus()
         if level == 1 then UIDropDownMenu_AddButton(env.title) end
         if level == 2 then
             local squire = lists[1].buttons[2]
-            squire.arg1 = unit -- as if that unit's menu had just opened
+            squire.arg2 = unit -- as if that unit's menu had just opened
             return squire.enter(squire)
         end
         UIDROPDOWNMENU_MENU_LEVEL = level
@@ -182,6 +182,15 @@ local function menus()
         for _ = 1, 500 do open(case[2], 2) end
         check("CPU time: " .. case[1] .. " Squire submenu", (os.clock() - start) * 1000 / 500, 1, "ms")
     end
+
+    open("raid2", 2)
+    local spec
+    for i = 1, lists[2].numButtons do
+        if lists[2].buttons[i].label == "Specialization" then spec = lists[2].buttons[i] end
+    end
+    spec.enter(spec)
+    receive({ "specs 2 11", "spec 1 resto pve", "spec 2 balance pve", "specs end" })
+    check("allocated: spec submenu", allocated(spec.enter, spec), 4, "KB")
 
     receive(roster)
     check("allocated: another addon's submenu", allocated(function()

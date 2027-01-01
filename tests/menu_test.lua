@@ -89,7 +89,8 @@ assert(not env.events.events.CHAT_MSG_ADDON, "listens only for a reply")
 
 -- A bot: one flat list, each entry explained.
 local ACTIONS = "Movement,Follow Me,Hold Position,Fall Back,Summon to Me,Combat,Heal Me First,"
-    .. "Recovery,Rest and Rebuff,Manage,Equip Upgrades,Maintenance,Use Recommended Settings"
+    .. "Recovery,Rest and Rebuff,Character,Equip Upgrades,Maintenance,Specialization,Manage,"
+    .. "Use Recommended Settings"
 assert(open("party1") == ACTIONS .. ",Dismiss Bot", texts())
 for i = 1, deepest().numButtons do
     local button = deepest().buttons[i]
@@ -109,6 +110,21 @@ assert(sent() == "cmd 2 equip upgrade")
 open("party1")
 click("Maintenance")
 assert(sent() == "cmd 2 maintenance")
+
+-- Talent specs come from the server, in the one submenu.
+open("party1")
+local spec = find("Specialization")
+spec.enter(spec)
+assert(sent() == "specs 2" and texts() == "Loading...", texts())
+env.server("bots end") -- the reply to the request the menu made
+env.server("specs 2 11")
+for i, name in ipairs({ "bear pve", "resto pve", "double aura blood pve", "frostfire pve", "cat pvp" }) do
+    env.server("spec " .. i .. " " .. name)
+end
+env.server("specs end")
+assert(texts() == "PvE,Feral (Bear),Restoration,PvP,Feral (Cat)", texts())
+click("Restoration")
+assert(sent() == "cmd 2 talents spec resto pve", sent())
 
 -- The heal entry is one line, showing the way back once used.
 open("party1")
@@ -136,8 +152,38 @@ count = #env.sent
 roster("bot 2 15 Botty", "bot 4 0 Alt")
 assert(#env.sent == count, "applied once")
 
+-- Roles, by talent tree: nothing to pick for a tree with one role.
+local function roles(class, tree, flags)
+    UnitClass = function() return class, class end
+    roster("bot 2 " .. (flags or 3) + 32 * tree .. " Botty", "bot 4 0 Alt")
+    open("party1")
+    local ok, role = pcall(find, "Role")
+    if not ok then return "" end
+    role.enter(role)
+    return texts()
+end
+local function strats(pick)
+    local count = #env.sent
+    click(pick)
+    return since(count)
+end
+assert(roles("PALADIN", 2, 7) == "", "protection only tanks")
+assert(roles("WARRIOR", 3, 7) == "" and roles("DEATHKNIGHT", 1, 7) == "" and roles("MAGE", 1) == "")
+assert(roles("DRUID", 1) == "" and roles("PRIEST", 3) == "" and roles("SHAMAN", 2) == "")
+assert(roles("PRIEST", 2, 11) == "Heal,Heal + DPS", texts())
+assert(strats("Heal + DPS") == "strat 2 1 1 healer dps")
+assert(roles("PALADIN", 3) == "DPS,DPS + Heal", texts())
+assert(strats("DPS + Heal") == "strat 2 1 1 offheal")
+assert(roles("DRUID", 2, 7) == "DPS,DPS + Heal,Tank", texts())
+local picked = strats("DPS")
+assert(picked:find("strat 2 1 0 offheal;strat 2 1 1 cat;", 1, true), picked)
+open("party1")
+assert(not pcall(find, "Heal Me First"))
+UnitClass = function() end
+roster("bot 2 15 Botty", "bot 4 0 Alt")
+
 -- Mine, as leader: the group, then who to add or dismiss.
-assert(open("player") == ACTIONS .. ",Add Alt,Dismiss All", texts())
+assert(open("player") == ACTIONS:gsub("Specialization,", "") .. ",Add Alt,Dismiss All", texts())
 click("Add Alt")
 assert(sent() == "add 4")
 open("player")
@@ -228,6 +274,16 @@ for _, suffix in ipairs({ "Backdrop", "MenuBackdrop" }) do
     _G[name].SetTemplate = function(_, template) skinned[name] = template end
     _G[name].template = false
 end
+for _, suffix in ipairs({ "Backdrop", "MenuBackdrop" }) do
+    local name = "DropDownList3" .. suffix
+    _G[name].SetTemplate = function(_, template) skinned[name] = template end
+    _G[name].template = false
+end
 open("player")
 assert(skinned.DropDownList2MenuBackdrop == "Transparent" and highlighted == lists[2].numButtons)
+roster("bot 2 15 Botty")
+open("party1")
+spec = find("Specialization")
+spec.enter(spec)
+assert(skinned.DropDownList3MenuBackdrop == "Transparent")
 print("ok")
