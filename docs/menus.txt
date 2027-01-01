@@ -20,6 +20,7 @@ and the class choices.
   | [Combat]                 |
   | Role >               (j) |
   | Heal Me First        (a) |
+  | Save Mana            (m) |
   | [Recovery]               |  Enemy target      Friendly NPC
   | Rest and Rebuff          | +----------------+ +----------------------+
   | Release Spirit       (b) | | Attack         | | Run Errands      (h) |
@@ -50,6 +51,8 @@ and the class choices.
       Shield, Far
   (l) one bot only, headed by its class name: see CLASS. A class without
       choices has no heading
+  (m) healers only. Reads "Stop Saving Mana" while it saves; a group with
+      both kinds of healer gets both entries
 
 Solo, my own menu has only the "Manage" section, without recommended settings. Target entries send every bot.
 An NPC entry shows only if the NPC has that service; with none, no Squire entry.

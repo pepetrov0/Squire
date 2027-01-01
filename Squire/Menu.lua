@@ -25,7 +25,7 @@ end
 local bots, spare, incoming = {}, {}, nil
 
 -- Flags: 1 may command, 2 added by me, 4 tank, 8 healer, 16 favours someone when healing, 32 times the
--- talent tree (1 to 3), 0 my offline character (or not in the roster).
+-- talent tree (1 to 3), 128 saves mana, 0 my offline character (or not in the roster).
 local function Flags(guid) return bots[guid] and tonumber(strmatch(bots[guid], "^bot %d+ (%d+)")) or 0 end
 local function Name(guid) return bots[guid] and strmatch(bots[guid], "(%S+)$") or "" end
 local function Has(flags, bit) return flags % (bit * 2) >= bit end
@@ -56,7 +56,11 @@ end
 local FillFormations, FillSpecs, FillRoles, FillChoices -- defined below
 local class, className -- of the bot whose menu is open, such as "PALADIN", "Paladin"
 
-local function Tell(guid, command) SquireSend("cmd " .. guid .. " " .. command) end
+local function Tell(guid, command) SquireSend("cmd " .. guid .. " 0 " .. command) end
+
+-- A strategy change ("co", "nc" or "de" and a list), which skips the module's queue. A bot keeps only
+-- one pending command of each name, so each list must hold every change to its state.
+local function Change(guid, command) SquireSend("cmd " .. guid .. " 1 " .. command) end
 
 -- Calls f for each commandable bot of the group until one call returns true, and says whether one did.
 local function EachBot(f)
@@ -76,7 +80,14 @@ local function Role(bit)
         return EachBot(Obeys)
     end
 end
-local Commandable, Tank, Healer, Focused = Role(1), Role(4), Role(8), Role(16)
+local Commandable, Tank, Healer, Focused, Saving = Role(1), Role(4), Role(8), Role(16), Role(128)
+
+-- A healer not saving mana; for the group, any one of them.
+local function Spends(guid)
+    local function Obeys(bot) return Healer(bot) and not Saving(bot) end
+    if guid ~= 0 then return Obeys(guid) end
+    return EachBot(Obeys)
+end
 
 -- A when(): the bot, or for the group any of them, passes the unit test.
 local function AnyBot(test)
@@ -103,23 +114,21 @@ local function Request(message)
     SquireSend(message or "bots")
 end
 
--- Strategies by role, each "<state> <0|1> <name>" as the strat message takes them, applied on top of
--- the defaults. A bot ignores what its class lacks.
+-- Strategies by role, applied on top of the defaults a reset restores. A bot ignores what its class
+-- lacks. No "+loot": it is a default, and playerbots refuses a whole list naming it for a random bot.
 local RECOMMENDED = {
-    all = { "1 1 avoid aoe", "1 1 potions", "1 1 racials", "2 1 follow", "2 1 food", "2 1 loot", "2 1 quest",
-        "3 1 dead" },
-    tank = { "1 1 tank assist", "2 1 tank assist" },
-    healer = { "1 1 save mana", "2 1 save mana", "1 1 cure", "2 1 cure" },
-    dps = { "1 1 dps assist", "2 1 dps assist", "1 1 threat" },
+    tank = { "co +avoid aoe,+potions,+racials,+tank assist", "nc +follow,+food,+quest,+tank assist", "de +dead" },
+    healer = { "co +avoid aoe,+potions,+racials,+save mana,+cure", "nc +follow,+food,+quest,+save mana,+cure",
+        "de +dead" },
+    dps = { "co +avoid aoe,+potions,+racials,+dps assist,+threat", "nc +follow,+food,+quest,+dps assist",
+        "de +dead" },
 }
-
-local function Apply(guid, list)
-    for _, change in ipairs(list) do SquireSend("strat " .. guid .. " " .. change) end
-end
 
 local function ApplyRole(bot)
     local flags = Flags(bot)
-    Apply(bot, RECOMMENDED[Has(flags, 4) and "tank" or Has(flags, 8) and "healer" or "dps"])
+    for _, command in ipairs(RECOMMENDED[Has(flags, 4) and "tank" or Has(flags, 8) and "healer" or "dps"]) do
+        Change(bot, command)
+    end
 end
 
 -- The reset can change a bot's role, so the rest waits for the roster that follows it.
@@ -129,11 +138,9 @@ local function Recommend(guid)
     Request()
 end
 
--- shortcut: one message per change, about 100 for a full raid; batch them in the protocol if that lags
 local function FinishRecommend()
     local guid = applying
     applying = nil
-    Apply(guid, RECOMMENDED.all)
     if guid == 0 then EachBot(ApplyRole) else ApplyRole(guid) end
     SquireLog("applied the recommended settings.")
 end
@@ -161,33 +168,25 @@ local LABELS = {
 
 local function RoleSet(guid)
     local sets = ROLE_SETS[class]
-    return sets and sets[math.floor(Flags(guid) / 32)]
+    return sets and sets[math.floor(Flags(guid) / 32) % 4]
 end
-
-local function Strategy(guid, state, on, name) SquireSend("strat " .. guid .. " " .. state .. " " .. on .. " " .. name) end
 
 local function PickRole(_, guid, role)
     local set, tank = RoleSet(guid), role == "tank"
     if set == "holy" and role == "offheal" then
         -- Replaces holy, the two exclude each other.
-        Strategy(guid, 1, 0, "healer dps")
-        Strategy(guid, 1, 1, "offheal")
+        Change(guid, "co -healer dps,+offheal")
     elseif set == "healer" or set == "holy" then
-        if set == "holy" then Strategy(guid, 1, 1, "holy") end
-        Strategy(guid, 1, role == "healdps" and 1 or 0, "healer dps")
+        Change(guid, "co " .. (set == "holy" and "+holy," or "") .. (role == "healdps" and "+" or "-") .. "healer dps")
     elseif set == "retribution" then
-        Strategy(guid, 1, 1, role == "offheal" and "offheal" or "ret")
+        Change(guid, role == "offheal" and "co +offheal" or "co +ret")
     else
         -- A druid's off-healing is an extra on top of cat.
-        if role ~= "offheal" then Strategy(guid, 1, 0, "offheal") end
-        Strategy(guid, 1, 1, tank and "tank" or "cat")
-        if role == "offheal" then Strategy(guid, 1, 1, "offheal") end
-        if tank then Strategy(guid, 1, 1, "pull") end
-        Strategy(guid, 1, tank and 1 or 0, "pull back")
-        Strategy(guid, 1, tank and 1 or 0, "tank face")
         local assist = tank and "tank assist" or "dps assist"
-        Strategy(guid, 1, 1, assist)
-        Strategy(guid, 2, 1, assist)
+        Change(guid, "co " .. (tank and "-offheal,+tank,+pull,+pull back,+tank face,"
+            or (role == "offheal" and "+cat,+offheal" or "-offheal,+cat") .. ",-pull back,-tank face,")
+            .. "+" .. assist)
+        Change(guid, "nc +" .. assist)
         -- The menu shows the last roster, so mark the new role until the next one.
         local flags = Flags(guid)
         flags = flags - (Has(flags, 4) and 4 or 0) + (tank and 4 or 0)
@@ -197,13 +196,20 @@ local function PickRole(_, guid, role)
 end
 
 -- Marks the healers' roster entries, so the menu offers the way back before the next roster.
-local function SetFocused(guid, on)
+local function Mark(guid, bit, on)
     EachBot(function(bot)
         local flags = Flags(bot)
-        if (guid == 0 or guid == bot) and Has(flags, 8) and Has(flags, 16) ~= on then
-            SetFlags(bot, flags + (on and 16 or -16))
+        if (guid == 0 or guid == bot) and Has(flags, 8) and Has(flags, bit) ~= on then
+            SetFlags(bot, flags + (on and bit or -bit))
         end
     end)
+end
+
+local function SaveMana(guid, on)
+    local change = on and "+save mana" or "-save mana"
+    Change(guid, "co " .. change)
+    Change(guid, "nc " .. change)
+    Mark(guid, 128, on)
 end
 
 local follow = { "follow", "Follow Me", "Follow me again." }
@@ -217,41 +223,41 @@ local sellgray = { "s gray", "Sell Junk", "Sell grey items to a nearby vendor.",
 local repair = { "repair", "Repair", "Repair at a nearby vendor.", npc = 8 }
 
 -- What only one class can be told: { class, label, help, states, { name, label }, ... }. The names are
--- playerbots strategies, turned on in those states (1 combat, 2 non-combat), where each replaces the
+-- playerbots strategies, turned on by those commands ("co" in combat, "nc" out of it), where each replaces the
 -- others of its entry. Only what the bot keeps up by itself belongs here.
 local CHOICES = {
-    { "HUNTER", "Aspect", "Choose the aspect it keeps up.", { 1, 2 },
+    { "HUNTER", "Aspect", "Choose the aspect it keeps up.", { "co", "nc" },
         { "bdps", "Hawk" }, { "bspeed", "Pack" }, { "rnature", "Wild" } },
-    { "MAGE", "Armor", "Choose the armor it keeps up.", { 1, 2 },
+    { "MAGE", "Armor", "Choose the armor it keeps up.", { "co", "nc" },
         { "bdps", "Molten Armor" }, { "bmana", "Mage Armor" } },
     -- playerbots reads the blessing from the non-combat strategies only.
-    { "PALADIN", "Blessing", "Choose the blessing it hands out.", { 2 },
+    { "PALADIN", "Blessing", "Choose the blessing it hands out.", { "nc" },
         { "bkings", "Kings" }, { "bmight", "Might" }, { "bwisdom", "Wisdom" }, { "bsanc", "Sanctuary" } },
-    { "PALADIN", "Aura", "Choose the aura it keeps up.", { 1, 2 },
+    { "PALADIN", "Aura", "Choose the aura it keeps up.", { "co", "nc" },
         { "barmor", "Devotion" }, { "baoe", "Retribution" }, { "bcast", "Concentration" }, { "bspeed", "Crusader" },
         { "rshadow", "Shadow Resistance" }, { "rfrost", "Frost Resistance" }, { "rfire", "Fire Resistance" } },
-    { "SHAMAN", "Earth Totem", "Choose its earth totem.", { 1 },
+    { "SHAMAN", "Earth Totem", "Choose its earth totem.", { "co" },
         { "strength of earth", "Strength of Earth" }, { "stoneskin", "Stoneskin" }, { "tremor", "Tremor" },
         { "earthbind", "Earthbind" } },
-    { "SHAMAN", "Fire Totem", "Choose its fire totem.", { 1 },
+    { "SHAMAN", "Fire Totem", "Choose its fire totem.", { "co" },
         { "searing", "Searing" }, { "magma", "Magma" }, { "flametongue", "Flametongue" }, { "wrath", "Wrath" },
         { "frost resistance", "Frost Resistance" } },
-    { "SHAMAN", "Water Totem", "Choose its water totem.", { 1 },
+    { "SHAMAN", "Water Totem", "Choose its water totem.", { "co" },
         { "healing stream", "Healing Stream" }, { "mana spring", "Mana Spring" }, { "cleansing", "Cleansing" },
         { "fire resistance", "Fire Resistance" } },
-    { "SHAMAN", "Air Totem", "Choose its air totem.", { 1 },
+    { "SHAMAN", "Air Totem", "Choose its air totem.", { "co" },
         { "windfury", "Windfury" }, { "wrath of air", "Wrath of Air" }, { "grounding", "Grounding" },
         { "nature resistance", "Nature Resistance" } },
-    { "WARLOCK", "Soulstone", "Choose who it keeps a soulstone on.", { 2 },
+    { "WARLOCK", "Soulstone", "Choose who it keeps a soulstone on.", { "nc" },
         { "ss self", "Itself" }, { "ss master", "Me" }, { "ss tank", "Tank" }, { "ss healer", "Healer" } },
-    { "WARLOCK", "Demon", "Choose the demon it summons.", { 2 },
+    { "WARLOCK", "Demon", "Choose the demon it summons.", { "nc" },
         { "imp", "Imp" }, { "voidwalker", "Voidwalker" }, { "succubus", "Succubus" },
         { "felhunter", "Felhunter" }, { "felguard", "Felguard" } },
-    { "WARLOCK", "Curse", "Choose the curse it uses.", { 1 },
+    { "WARLOCK", "Curse", "Choose the curse it uses.", { "co" },
         { "curse of agony", "Agony" }, { "curse of elements", "Elements" }, { "curse of doom", "Doom" },
         { "curse of exhaustion", "Exhaustion" }, { "curse of tongues", "Tongues" },
         { "curse of weakness", "Weakness" } },
-    { "WARLOCK", "Weapon Stone", "Choose the stone it puts on its weapon.", { 2 },
+    { "WARLOCK", "Weapon Stone", "Choose the stone it puts on its weapon.", { "nc" },
         { "spellstone", "Spellstone" }, { "firestone", "Firestone" } },
 }
 
@@ -282,14 +288,20 @@ local ACTIONS = {
             when = function(guid) return Healer(guid) and not Focused(guid) end,
             run = function(guid)
                 Tell(guid, "focus heal +" .. UnitName("player"))
-                SetFocused(guid, true)
+                Mark(guid, 16, true)
             end },
         { "focus heal clear", "Heal Everyone Equally", "Healers stop favouring anyone.",
             when = function(guid) return Healer(guid) and Focused(guid) end,
             run = function(guid)
                 Tell(guid, "focus heal clear")
-                SetFocused(guid, false)
+                Mark(guid, 16, false)
             end },
+        -- A mixed group gets both.
+        { "save mana", "Save Mana", "Healers hold back costly heals when low on mana.",
+            when = Spends, run = function(guid) SaveMana(guid, true) end },
+        { "save mana off", "Stop Saving Mana", "Healers use any heal, however low on mana.",
+            when = function(guid) return Healer(guid) and Saving(guid) end,
+            run = function(guid) SaveMana(guid, false) end },
     },
     { "Recovery",
         { "rebuff", "Rest and Rebuff", "Cast buffs again, then eat and drink.", also = { "eat", "drink" } },
@@ -563,7 +575,7 @@ function FillRoles(level, guid)
 end
 
 local function PickChoice(choice, guid, name)
-    for _, state in ipairs(choice[4]) do Strategy(guid, state, 1, name) end
+    for _, state in ipairs(choice[4]) do Change(guid, state .. " +" .. name) end
     CloseDropDownMenus()
 end
 

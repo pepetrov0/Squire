@@ -20,14 +20,13 @@
 #include "TradeData.h"
 #include "WorldSession.h"
 #include <map>
-#include <set>
 #include <sstream>
 #include <vector>
 
 namespace
 {
 std::string const PREFIX = "SQUIRE\t";
-uint32 const VERSION = 1006; // of the protocol; the addon refuses any other, so bump both together
+uint32 const VERSION = 1007; // of the protocol; the addon refuses any other, so bump both together
 
 void Send(Player* player, std::string const& message)
 {
@@ -135,7 +134,8 @@ uint32 Roles(PlayerbotAI* botAI)
     return (botAI->ContainsStrategy(STRATEGY_TYPE_TANK) ? 4 : 0) |
         (botAI->ContainsStrategy(STRATEGY_TYPE_HEAL) ? 8 : 0) |
         (botAI->HasStrategy("focus heal targets", BOT_STATE_COMBAT) ? 16 : 0) |
-        (32 * (AiFactory::GetPlayerSpecTab(botAI->GetBot()) + 1));
+        (32 * (AiFactory::GetPlayerSpecTab(botAI->GetBot()) + 1)) |
+        (botAI->HasStrategy("save mana", BOT_STATE_COMBAT) ? 128 : 0);
 }
 
 // What the NPC can do for the bot: 1 take a turn-in, 2 give a quest, 4 buy, 8 repair, 16 be its home.
@@ -290,47 +290,13 @@ void SendSpecs(Player* player, uint32 guid)
     Send(player, "specs end");
 }
 
-// A save is a blocking transaction and changes come in bursts, so each bot is saved once, on the next update.
-// shortcut: a bot that logs out before that update loses the change.
-std::set<ObjectGuid> unsaved;
-
-void SaveChanged()
-{
-    for (ObjectGuid const guid : unsaved)
-        if (Player* bot = ObjectAccessor::FindPlayer(guid))
-            if (PlayerbotAI* botAI = PlayerbotsMgr::instance().GetPlayerbotAI(bot))
-                PlayerbotRepository::instance().Save(botAI);
-
-    unsaved.clear();
-}
-
-// "reset" does what "reset botAI" does, and "strat" turns one strategy on or off. These change the
-// engine directly, not by chat command, so they take effect in the order they are sent.
+// What "reset botAI" does, but at once and without a reply in chat.
 void Reset(Player* player, uint32 guid)
 {
     for (PlayerbotAI* botAI : Bots(player, guid))
     {
-        unsaved.erase(botAI->GetBot()->GetGUID()); // or the pending save would undo this
         PlayerbotRepository::instance().Reset(botAI);
         botAI->ResetStrategies(false);
-    }
-}
-
-void ChangeStrategy(Player* player, std::istringstream& in)
-{
-    uint32 guid = 0, state = 0, on = 0;
-    std::string name;
-    if (!(in >> guid >> state >> on >> std::ws) || state < 1 || state > 3 || on > 1 || !std::getline(in, name))
-        return;
-
-    for (PlayerbotAI* botAI : Bots(player, guid))
-    {
-        // Only a whole, known name: a comma would smuggle in further changes.
-        if (!botAI->GetAiObjectContext()->GetSupportedStrategies().count(name))
-            continue;
-
-        botAI->ChangeStrategy((on ? "+" : "-") + name, BotState(state - 1));
-        unsaved.insert(botAI->GetBot()->GetGUID());
     }
 }
 
@@ -360,11 +326,15 @@ void Queue(Player* player, Player* bot, std::string const& command)
     }, wait);
 }
 
-// guid 0 means every bot in the group, which only its leader may ask for.
-void CommandBots(Player* player, uint32 guid, std::string const& command)
+// guid 0 means every bot in the group, which only its leader may ask for. An immediate command is not
+// spaced.
+void CommandBots(Player* player, uint32 guid, bool immediate, std::string const& command)
 {
     for (PlayerbotAI* botAI : Bots(player, guid))
-        Queue(player, botAI->GetBot(), command);
+        if (immediate)
+            Command(player, botAI->GetBot(), command);
+        else
+            Queue(player, botAI->GetBot(), command);
 }
 
 void Handle(Player* player, std::string const& request)
@@ -381,10 +351,10 @@ void Handle(Player* player, std::string const& request)
 
     if (verb == "cmd")
     {
-        uint32 guid = 0;
+        uint32 guid = 0, immediate = 0;
         std::string command;
-        if (in >> guid >> std::ws && std::getline(in, command))
-            CommandBots(player, guid, command);
+        if (in >> guid >> immediate >> std::ws && immediate <= 1 && std::getline(in, command))
+            CommandBots(player, guid, immediate, command);
         return;
     }
 
@@ -401,12 +371,6 @@ void Handle(Player* player, std::string const& request)
         uint32 guid = 0;
         if (in >> guid)
             Reset(player, guid);
-        return;
-    }
-
-    if (verb == "strat")
-    {
-        ChangeStrategy(player, in);
         return;
     }
 
@@ -474,7 +438,6 @@ public:
     void OnUpdate(uint32 diff) override
     {
         delayed.Update(diff);
-        SaveChanged();
     }
 };
 

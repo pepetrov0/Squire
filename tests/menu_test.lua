@@ -88,7 +88,7 @@ roster("bot 2 15 Botty", "bot 4 0 Alt") -- tank and healer
 assert(not env.events.events.CHAT_MSG_ADDON, "listens only for a reply")
 
 -- A bot: one flat list, each entry explained.
-local ACTIONS = "Movement,Follow Me,Hold Position,Fall Back,Summon to Me,Formation,Combat,Heal Me First,"
+local ACTIONS = "Movement,Follow Me,Hold Position,Fall Back,Summon to Me,Formation,Combat,Heal Me First,Save Mana,"
     .. "Recovery,Rest and Rebuff,Character,Equip Upgrades,Maintenance,Specialization,Manage,"
     .. "Use Recommended Settings"
 assert(open("party1") == ACTIONS .. ",Dismiss Bot", texts())
@@ -97,19 +97,19 @@ for i = 1, deepest().numButtons do
     assert(not button.func or button.help, button.label) -- headings have neither
 end
 click("Hold Position")
-assert(sent() == "cmd 2 stay")
+assert(sent() == "cmd 2 0 stay")
 assert(open("party2") == "", "not a bot")
 open("party1")
 local count = #env.sent
 click("Rest and Rebuff")
-assert(since(count) == "cmd 2 rebuff;cmd 2 eat;cmd 2 drink", since(count))
+assert(since(count) == "cmd 2 0 rebuff;cmd 2 0 eat;cmd 2 0 drink", since(count))
 
 open("party1")
 click("Equip Upgrades")
-assert(sent() == "cmd 2 equip upgrade")
+assert(sent() == "cmd 2 0 equip upgrade")
 open("party1")
 click("Maintenance")
-assert(sent() == "cmd 2 maintenance")
+assert(sent() == "cmd 2 0 maintenance")
 
 -- Formations, for one bot or the group.
 for unit, guid in pairs({ party1 = 2, player = 0 }) do
@@ -118,7 +118,7 @@ for unit, guid in pairs({ party1 = 2, player = 0 }) do
     formation.enter(formation)
     assert(texts() == "Loose,Near,Follow Leader,Queue,Line,Circle,Arrow,Shield,Far", texts())
     click("Arrow")
-    assert(sent() == "cmd " .. guid .. " formation arrow", sent())
+    assert(sent() == "cmd " .. guid .. " 0 formation arrow", sent())
 end
 
 -- Talent specs come from the server, in the one submenu.
@@ -134,19 +134,34 @@ end
 env.server("specs end")
 assert(texts() == "PvE,Feral (Bear),Restoration,PvP,Feral (Cat)", texts())
 click("Restoration")
-assert(sent() == "cmd 2 talents spec resto pve", sent())
+assert(sent() == "cmd 2 0 talents spec resto pve", sent())
 
 -- The heal entry is one line, showing the way back once used.
 open("party1")
 click("Heal Me First")
-assert(sent() == "cmd 2 focus heal +Me")
+assert(sent() == "cmd 2 0 focus heal +Me")
 assert(open("party1") == ACTIONS:gsub("Heal Me First", "Heal Everyone Equally") .. ",Dismiss Bot", texts())
 click("Heal Everyone Equally")
-assert(sent() == "cmd 2 focus heal clear")
+assert(sent() == "cmd 2 0 focus heal clear")
 assert(open("party1") == ACTIONS .. ",Dismiss Bot", texts())
 roster("bot 2 31 Botty") -- the server says it favours someone
 open("party1")
 assert(find("Heal Everyone Equally"))
+
+-- Save mana: one line, showing the way back once used.
+open("party1")
+count = #env.sent
+click("Save Mana")
+assert(since(count):find("^cmd 2 1 co %+save mana;cmd 2 1 nc %+save mana"), since(count))
+open("party1")
+assert(not pcall(find, "Save Mana"))
+count = #env.sent
+click("Stop Saving Mana")
+assert(since(count):find("^cmd 2 1 co %-save mana;cmd 2 1 nc %-save mana"), since(count))
+roster("bot 2 " .. 15 + 32 + 128 .. " Botty") -- the server says it saves
+open("party1")
+assert(find("Stop Saving Mana"))
+roster("bot 2 15 Botty", "bot 4 0 Alt")
 
 -- Recommended settings: reset, then the defaults for the role the bot has after it.
 roster("bot 2 15 Botty", "bot 4 0 Alt")
@@ -156,8 +171,8 @@ click("Use Recommended Settings")
 assert(since(count) == "reset 2;bots", since(count))
 roster("bot 2 11 Botty") -- a healer once reset
 local applied = since(count + 2)
-assert(applied:find("strat 2 1 1 avoid aoe", 1, true) and applied:find("strat 2 1 1 save mana", 1, true), applied)
-assert(not applied:find("tank assist", 1, true), applied)
+assert(applied == "cmd 2 1 co +avoid aoe,+potions,+racials,+save mana,+cure;"
+    .. "cmd 2 1 nc +follow,+food,+quest,+save mana,+cure;cmd 2 1 de +dead", applied)
 count = #env.sent
 roster("bot 2 15 Botty", "bot 4 0 Alt")
 assert(#env.sent == count, "applied once")
@@ -181,16 +196,17 @@ assert(roles("PALADIN", 2, 7) == "", "protection only tanks")
 assert(roles("WARRIOR", 3, 7) == "" and roles("DEATHKNIGHT", 1, 7) == "" and roles("MAGE", 1) == "")
 assert(roles("DRUID", 1) == "" and roles("PRIEST", 3) == "" and roles("SHAMAN", 2) == "")
 assert(roles("PRIEST", 2, 11) == "Heal,Heal + DPS", texts())
-assert(strats("Heal + DPS") == "strat 2 1 1 healer dps")
+assert(strats("Heal + DPS") == "cmd 2 1 co +healer dps")
+assert(roles("PRIEST", 2, 11 + 128) == "Heal,Heal + DPS", texts())
 assert(roles("PALADIN", 1, 11) == "Heal,Heal + DPS,DPS + Heal", texts())
-assert(strats("DPS + Heal") == "strat 2 1 0 healer dps;strat 2 1 1 offheal")
+assert(strats("DPS + Heal") == "cmd 2 1 co -healer dps,+offheal")
 roles("PALADIN", 1, 3)
-assert(strats("Heal") == "strat 2 1 1 holy;strat 2 1 0 healer dps")
+assert(strats("Heal") == "cmd 2 1 co +holy,-healer dps")
 assert(roles("PALADIN", 3) == "DPS,DPS + Heal", texts())
-assert(strats("DPS + Heal") == "strat 2 1 1 offheal")
+assert(strats("DPS + Heal") == "cmd 2 1 co +offheal")
 assert(roles("DRUID", 2, 7) == "DPS,DPS + Heal,Tank", texts())
 local picked = strats("DPS")
-assert(picked:find("strat 2 1 0 offheal;strat 2 1 1 cat;", 1, true), picked)
+assert(picked == "cmd 2 1 co -offheal,+cat,-pull back,-tank face,+dps assist;cmd 2 1 nc +dps assist", picked)
 open("party1")
 assert(not pcall(find, "Heal Me First"))
 roster("bot 2 15 Botty", "bot 4 0 Alt")
@@ -205,9 +221,9 @@ local function choose(class, entry, pick)
     click(pick)
     return since(count)
 end
-assert(choose("PALADIN", "Blessing", "Kings") == "strat 2 2 1 bkings")
-assert(choose("PALADIN", "Aura", "Devotion") == "strat 2 1 1 barmor;strat 2 2 1 barmor")
-assert(choose("WARLOCK", "Soulstone", "Healer") == "strat 2 2 1 ss healer")
+assert(choose("PALADIN", "Blessing", "Kings") == "cmd 2 1 nc +bkings")
+assert(choose("PALADIN", "Aura", "Devotion") == "cmd 2 1 co +barmor;cmd 2 1 nc +barmor")
+assert(choose("WARLOCK", "Soulstone", "Healer") == "cmd 2 1 nc +ss healer")
 assert(not open("player"):find("Soulstone"), "one bot only")
 UnitClass = function() end
 roster("bot 2 15 Botty", "bot 4 0 Alt")
@@ -224,23 +240,23 @@ assert(sent() == "remove 0")
 UnitIsDead = function(unit) return unit == "party1" end
 open("party1")
 click("Release Spirit")
-assert(sent() == "cmd 2 release")
+assert(sent() == "cmd 2 0 release")
 UnitIsGhost = UnitIsDead
 UnitIsDead = function() end
 open("player")
 assert(not pcall(find, "Release Spirit"))
 click("Revive at Healer")
-assert(sent() == "cmd 0 revive")
+assert(sent() == "cmd 0 0 revive")
 UnitIsGhost = function() end
 
 -- Targets: every bot at once. Tank commands only here.
 assert(open("target") == "Attack,Tank Attack,Pull", texts())
 click("Attack")
-assert(sent() == "cmd 0 attack")
+assert(sent() == "cmd 0 0 attack")
 leader = false
 open("target")
 click("Pull")
-assert(sent() == "cmd 2 pull", "not leading: bot by bot")
+assert(sent() == "cmd 2 0 pull", "not leading: bot by bot")
 leader = true
 
 units.target = 50 -- a friendly NPC
@@ -257,10 +273,10 @@ npc(31)
 assert(open("target") == "Run Errands,Set Hearthstone Here", texts())
 count = #env.sent
 click("Run Errands")
-assert(since(count) == "cmd 2 talk;cmd 2 accept *;cmd 2 equip upgrade;cmd 2 s gray;cmd 2 repair", since(count))
+assert(since(count) == "cmd 2 0 talk;cmd 2 0 accept *;cmd 2 0 equip upgrade;cmd 2 0 s gray;cmd 2 0 repair", since(count))
 open("target")
 click("Set Hearthstone Here")
-assert(sent() == "cmd 2 home")
+assert(sent() == "cmd 2 0 home")
 npc(12)
 assert(open("target") == "Run Errands", texts())
 env.fire("PLAYER_TARGET_CHANGED")
@@ -322,5 +338,5 @@ units.party2 = 0xABCDEF
 roster("bot 11259375 3 Hexa")
 open("party2")
 click("Hold Position")
-assert(sent() == "cmd 11259375 stay", sent())
+assert(sent() == "cmd 11259375 0 stay", sent())
 print("ok")

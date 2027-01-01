@@ -5,7 +5,7 @@ local WAIT = 10 -- seconds for a reply
 SquireReady = false -- the other files send nothing and add nothing to menus until it is true
 
 -- Bumped on every breaking protocol change, together with the module's.
-local mine = 1006
+local mine = 1007
 
 function SquireLog(msg) DEFAULT_CHAT_FRAME:AddMessage(TAG .. " " .. msg) end
 
