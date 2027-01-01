@@ -9,6 +9,7 @@ local lists = env.lists
 local popup
 StaticPopup_Show = function(which, text, _, data) popup = { which = which, text = text, data = data } end
 UnitInParty = function(unit) return unit ~= "target" end
+UnitExists = function() return true end
 UnitCanAttack = function(_, unit) return unit == "target" and units.target == 99 end
 UnitIsPlayer = function(unit) return unit ~= "target" end
 UnitIsUnit = function(a, b) return a == b end
@@ -84,7 +85,7 @@ assert(#env.sent == 0)
 for _ = 1, 60 do env.tick() end
 assert(#env.sent == 1 and env.sent[1] == "bots")
 env.server("bots")
-env.server("bot 2 3 Botty")
+env.server("bot 2 15 Botty") -- tank and healer, so every command shows
 env.server("bot 4 0 Alt")
 env.server("bots end")
 assert(not env.events.events.CHAT_MSG_ADDON, "listens only for a reply")
@@ -149,13 +150,13 @@ hover("Items and Talents")
 hover("Talent Spec")
 assert(sent() == "specs 2" and texts() == "Loading...")
 env.server("bots end") -- the reply to the request the menu made
-env.server("specs 2")
+env.server("specs 2 11")
 hover("Items and Talents")
 hover("Talent Spec")
-env.server("spec 1 arms pve")
+env.server("spec 1 resto pve")
 env.server("specs end")
-assert(texts() == "arms pve", texts())
-click("arms pve")
+assert(texts() == "Restoration Druid - PVE", texts())
+click("Restoration Druid - PVE")
 assert(sent() == "spec 2 1")
 
 open("player")
@@ -168,7 +169,7 @@ hover("Dismiss Bot")
 assert(texts() == "All in my group,Botty")
 
 -- Targets: everyone, or one bot.
-assert(open("target") == "All Bots,Attack,Tank Attack,Pull,Max DPS,One Bot,Botty", texts())
+assert(open("target") == "All Bots,Attack,Tank Attack,Pull,One Bot,Botty", texts())
 click("Attack")
 assert(sent() == "attack 0")
 open("target") -- a click closes the menu
@@ -176,8 +177,49 @@ hover("Botty")
 click("Pull")
 assert(sent() == "pull 2")
 units.target = 50 -- a friendly NPC
+env.fire("PLAYER_TARGET_CHANGED")
+assert(sent() == "npc")
+env.server("npc")
+env.server("npc end")
+assert(open("target") == "", "nothing to do with this NPC")
+local function npc(services)
+    env.server("npc")
+    env.server("npc 2 " .. services)
+    env.server("npc end")
+end
+npc(31)
 assert(open("target") == "All Bots,Talk / Turn In Quests,Accept All Quests,Set Hearthstone Here,"
     .. "Sell Junk,Sell Unneeded Items,Repair,One Bot,Botty", texts())
+npc(12) -- a vendor who repairs
+assert(open("target") == "All Bots,Sell Junk,Sell Unneeded Items,Repair,One Bot,Botty", texts())
+assert(hover("Botty") == "Sell Junk,Sell Unneeded Items,Repair", texts())
+env.fire("PLAYER_TARGET_CHANGED")
+assert(open("target") == "", "the last NPC's services are forgotten")
+
+-- The NPC is asked about only with a bot to command, and again when the first one appears.
+env.server("bots")
+env.server("bots end")
+env.sent = {}
+env.fire("PLAYER_TARGET_CHANGED")
+assert(#env.sent == 0, "no bots, nothing to ask")
+open("party1")
+env.sent = {}
+env.server("bots")
+env.server("bot 2 3 Botty")
+env.server("bots end")
+assert(sent() == "npc")
+env.server("npc")
+env.server("npc end")
+
+-- Role commands show only for bots with that role.
+env.server("bots")
+env.server("bot 2 3 Botty")
+env.server("bots end")
+open("party1")
+for _, text in ipairs({ "Tank Attack", "Pull", "Focus Heal" }) do assert(not pcall(find, text), text) end
+open("player")
+for _, text in ipairs({ "Tank Attack", "Pull", "Focus Heal" }) do assert(not pcall(find, text), text) end
+assert(find("Dismiss Bot"))
 CloseDropDownMenus()
 assert(show("player", 2, "LOOT_METHOD") == "", "another submenu is left alone")
 

@@ -53,7 +53,7 @@ You need a working AzerothCore server with [mod-playerbots](https://github.com/m
 3. Re-run CMake, rebuild AzerothCore, and restart the server.
 
 > [!IMPORTANT]
-> Update the addon and the module together. There is no version check between them.
+> Update the addon and the module together. If their versions differ, Squire says so in the chat and stays off.
 
 ## Usage
 
@@ -75,6 +75,7 @@ The addon tests run outside the game with Lua 5.1, from the repository root:
 lua5.1 tests/trade_test.lua   # trading
 lua5.1 tests/menu_test.lua    # unit menus
 lua5.1 tests/perf_test.lua    # memory and CPU budgets
+lua5.1 tests/version_test.lua # version handshake
 ```
 
 The module has no tests; it compiles as part of the AzerothCore build.

@@ -71,6 +71,8 @@ ContainerFrame1 = stub()
 ContainerFrame1.bags = { "ContainerFrame1" }
 
 function env.load(path)
+    if path ~= "Squire/Version.lua" then dofile("Squire/Version.lua") end -- SquireSend
+    SquireReady = true -- the handshake is done; Version.lua resets it
     dofile(path or "Squire/Trade.lua")
     for _, frame in ipairs(env.frames) do
         if frame.scripts.OnEvent then env.events = frame end
@@ -98,6 +100,7 @@ function env.loadMenu()
     UnitPopupMenus = {}
     hooksecurefunc = function(_, f) env.hook = f end
     UnitInRaid = nop
+    UnitExists, UnitCanAttack, UnitPlayerControlled = nop, nop, nop
     -- The client's dropdown lists, reduced to what the menus touch.
     UIDROPDOWNMENU_MAXBUTTONS, UIDROPDOWNMENU_BUTTON_HEIGHT = 60, 16
     GetScreenWidth = function() return 1024 end
@@ -136,7 +139,7 @@ function env.loadMenu()
         button.x, button.y = 15, -(list.numButtons - 1) * 16 - 15
     end
     GetNumRaidMembers = function() return 0 end
-    strsub = string.sub
+    strsub, strupper, gsub = string.sub, string.upper, string.gsub
     env.load("Squire/Menu.lua")
 end
 
@@ -170,6 +173,8 @@ function env.loadElvUI(allInOne)
     GetItemInfo = counted(function() return "Item", "link", 2 end)
     GetItemQualityColor = counted(function() return 0, 1, 0 end)
 
+    dofile("Squire/Version.lua")
+    SquireReady = true
     local ns = {}
     assert(loadfile("Squire/Trade.lua"))("Squire", ns)
     assert(loadfile("Squire/Trade_ElvUI.lua"))("Squire", ns)

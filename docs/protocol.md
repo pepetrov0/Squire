@@ -2,7 +2,7 @@
 
 How the addon (`Squire/`) and the module (`mod-squire/`) talk. **Any change to a message, its fields or its rules must update this file in the same change.**
 
-Code: `Squire/Trade.lua` (`Send`, `OnMessage`), `Squire/Menu.lua` and `mod-squire/src/mod_squire.cpp` (`Handle`, `SendInventory`, `RequestBots`, `SendBots`, `Commands`).
+Code: `Squire/Version.lua`, `Squire/Trade.lua` (`Send`, `OnMessage`), `Squire/Menu.lua` and `mod-squire/src/mod_squire.cpp` (`Handle`, `SendInventory`, `SendNpc`, `RequestBots`, `SendBots`, `Commands`).
 
 ## Transport
 
@@ -16,11 +16,17 @@ Addon messages only, never visible chat. The prefix is `SQUIRE`. A message trave
 - The module consumes every `SQUIRE` self-whisper, so it is never delivered as chat.
 - The addon ignores messages whose prefix is not `SQUIRE` or whose sender is not the player.
 - A message must fit in 255 bytes, prefix included.
-- There is no version number or handshake. Deploy addon and module together.
+- The addon does nothing else until the versions match, see below.
 
 ## Payload format
 
 A verb, then space-separated decimal integers. The only text is the name that ends a `bot` or `spec` message.
+
+## Version
+
+On the first `PLAYER_ENTERING_WORLD` of a login or reload the addon sends `version`, and the module replies `version <n>`. The addon sends and shows nothing else unless `n` equals its own protocol version. On a different version, or no reply within 10 seconds, it says so once in the chat frame. A late matching reply still turns it on, and it says that too.
+
+The protocol version is an integer, starting at `1000`, separate from the release version in `Squire.toc`. Every breaking change to the protocol adds one, in both `Squire/Version.lua` (`mine`) and `mod_squire.cpp` (`VERSION`).
 
 ## Which bot
 
@@ -39,12 +45,13 @@ These work outside a trade. `guid` is the low part of a character's GUID.
 | Payload | Effect |
 |---------|--------|
 | `bots` | Reply with the roster. |
+| `npc` | Reply with what the player's target offers the group's bots. |
 | `<command> <guid>` | Give that bot a playerbots command, as if whispered. See the table below. |
 | `formation <guid> <n>`, `disperse <guid> <n>`, `chat <guid> <n>` | The same with choice `n`, counting from 1. |
 | `range <guid> <type> <yards>` | `range <name> <yards>`; `type` 1 to 4 is spell, heal, shoot, flee. `yards` up to 100, `0` is the default. |
 | `waitattack <guid> <seconds>` | `wait for attack time <seconds>` (up to 99), then `co +wait for attack`, or `co -wait for attack` for `0`. |
 | `focus <guid> <target>` | `focus heal +<name>`, which adds that group member to the bot's focus targets, or `focus heal clear` for `0`. |
-| `specs <guid>` | Reply with `specs <guid>`, a `spec <n> <name>` for each premade spec of the bot's class, and `specs end`. No `spec` messages if the player may not command the bot. |
+| `specs <guid>` | Reply with `specs <guid> <class>` (the class id, `0` if there are no specs to list), a `spec <n> <name>` for each premade spec of the bot's class, and `specs end`. No `spec` messages if the player may not command the bot. |
 | `spec <guid> <n>` | `talents spec <name>` of that spec. |
 | `add <guid>` | Same as `.playerbots bot add`; playerbots checks that the player may add the character. |
 | `remove <guid>` | Same as `.playerbots bot remove`; only bots the player added. `0` means every added bot in the player's group. |
@@ -57,9 +64,21 @@ Commands without an argument, where the playerbots command differs from the verb
 
 The bot answers a command in chat as it normally would.
 
-The roster reply is `bots`, then `bot <guid> <flags> <name>` per character, then `bots end`. `flags` is the sum of `1` (the player may command it: a group member, or a bot they added) and `2` (added by the player). `0` is an offline character on the player's account, listed only if playerbots allows account bots.
+The roster reply is `bots`, then `bot <guid> <flags> <name>` per character, then `bots end`. `flags` is the sum of `1` (the player may command it: a group member, or a bot they added), `2` (added by the player), `4` (tank) and `8` (healer), the roles taken from the bot's active strategies; only a commandable bot has them. `0` is an offline character on the player's account, listed only if playerbots allows account bots.
 
-The addon asks a second after `PLAYER_ENTERING_WORLD`, `PARTY_MEMBERS_CHANGED` or `RAID_ROSTER_UPDATE`, and when a player's unit menu opens, so a menu shows the last reply. It listens from a `bots` or `specs` request until the reply ends, so both are always answered, with an empty list if need be. The roster reply may arrive after the reply to a later request.
+The `npc` reply is `npc`, then `npc <guid> <services>` per commandable bot of the group for which the target is of any use, then `npc end`. The target is the player's server-side selection; without a creature or a group the reply is empty. `services` is the sum of:
+
+| Value | The target |
+|-------|------------|
+| `1` | takes a quest the bot can turn in |
+| `2` | has a quest the bot can accept |
+| `4` | is a vendor |
+| `8` | repairs |
+| `16` | is an innkeeper |
+
+The addon sends `npc` when the target changes to a friendly NPC that no player controls while the group has a commandable bot, when the first such bot appears in the roster, and when that target's menu opens. A target's menu offers an NPC command only if the last reply has its service.
+
+The addon asks a second after `PLAYER_ENTERING_WORLD`, `PARTY_MEMBERS_CHANGED` or `RAID_ROSTER_UPDATE`, and when a player's unit menu opens, so a menu shows the last reply. It listens from a `bots`, `specs` or `npc` request until the reply ends, so all three are always answered, with an empty list if need be. The roster reply may arrive after the reply to a later request.
 
 ## Numbering
 

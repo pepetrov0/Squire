@@ -6,6 +6,7 @@
 
 -- A command is { verb, label, help }. Extra fields:
 --   when(guid)     whether it is offered; guid 0 is the whole group
+--   npc            in a target's menu, offered only if the NPC has this service for the bot
 --   confirm        ask first when it goes to the whole group, or "always"
 --   choices        { label, ... }: a submenu picks one, sent as its number
 --   helps          the tooltip of each choice
@@ -23,18 +24,53 @@ end
 
 local AskWait, FillRange, FillFocus, FillSpecs -- defined below
 
+-- [guid] = its "bot" message. Two tables are reused in turn, so a roster allocates next to nothing.
+local bots, spare, incoming = {}, {}, nil
+local services = {} -- [guid] = what my target offers that bot, see the protocol
+
+-- Flags: 1 may command, 2 added by me, 4 tank, 8 healer, 0 my offline character (or not in the roster).
+local function Flags(guid) return bots[guid] and tonumber(strmatch(bots[guid], "^bot %d+ (%d+)")) or 0 end
+local function Name(guid) return bots[guid] and strmatch(bots[guid], "(%S+)$") or "" end
+local function Has(flags, bit) return flags % (bit * 2) >= bit end
+
+local RAID, PARTY = {}, { "player", "party1", "party2", "party3", "party4" }
+for i = 1, 40 do RAID[i] = "raid" .. i end
+
+-- The group's unit ids, and how many of them are in use.
+local function Members()
+    local raid = GetNumRaidMembers()
+    if raid > 0 then return RAID, raid end
+    return PARTY, GetNumPartyMembers() + 1
+end
+
+local function Guid(unit) return tonumber(strsub(UnitGUID(unit), -8), 16) end
+
+-- A when() for commands only one role obeys; for the group, one bot of that role is enough.
+local function Role(bit)
+    return function(guid)
+        if guid ~= 0 then return Has(Flags(guid), bit) end
+        local units, count = Members()
+        for i = 1, count do
+            local flags = Flags(Guid(units[i]))
+            if Has(flags, 1) and Has(flags, bit) then return true end
+        end
+        return false
+    end
+end
+local Commandable, Tank, Healer = Role(1), Role(4), Role(8)
+
 local follow = { "follow", "Follow Me", "Follow me again." }
 local attack = { "attack", "Attack", "Attack my target." }
-local tankattack = { "tankattack", "Tank Attack", "Tanks engage. Other roles ignore this." }
-local pull = { "pull", "Pull", "The tank pulls my target." }
+local tankattack = { "tankattack", "Tank Attack", "Tanks engage.", when = Tank }
+local pull = { "pull", "Pull", "The tank pulls my target.", when = Tank }
 local maxdps = { "maxdps", "Max DPS", "Damage dealers stop holding back: no threat or mana saving." }
-local talk = { "talk", "Talk / Turn In Quests", "Talk to my target and turn in finished quests." }
-local accept = { "accept", "Accept All Quests", "Accept every quest offered by those nearby." }
-local home = { "home", "Set Hearthstone Here", "Make a nearby innkeeper's inn your home." }
-local sellgray = { "sellgray", "Sell Junk", "Sell grey items to a nearby vendor." }
+local talk = { "talk", "Talk / Turn In Quests", "Talk to my target and turn in finished quests.", npc = 1 }
+local accept = { "accept", "Accept All Quests", "Accept every quest offered by those nearby.", npc = 2 }
+local home = { "home", "Set Hearthstone Here", "Make a nearby innkeeper's inn your home.", npc = 16 }
+local sellgray = { "sellgray", "Sell Junk", "Sell grey items to a nearby vendor.", npc = 4 }
 local sellvendor = { "sellvendor", "Sell Unneeded Items",
-    "Sell whatever the bot judges vendor or auction goods. This can include better than grey items." }
-local repair = { "repair", "Repair", "Repair at a nearby vendor." }
+    "Sell whatever the bot judges vendor or auction goods. This can include better than grey items.", npc = 4 }
+local repair = { "repair", "Repair", "Repair at a nearby vendor.", npc = 8 }
 
 -- Flat categories are sections of the Squire submenu; the rest are submenus, so it fits the screen.
 local CATEGORIES = {
@@ -62,7 +98,8 @@ local CATEGORIES = {
                 "Widen the gap between bots.", "Narrow the gap between bots." } } },
     { "Combat", flat = true,
         attack, tankattack, pull, maxdps,
-        { "focus", "Focus Heal", "Healers favour the group members picked here. Each pick adds one.", fill = function(...) FillFocus(...) end },
+        { "focus", "Focus Heal", "Healers favour the group members picked here. Each pick adds one.", when = Healer,
+            fill = function(...) FillFocus(...) end },
         { "range", "Range", "How far away to cast, heal, shoot or flee.", fill = function(...) FillRange(...) end },
         { "waitattack", "Wait Before Attacking", "Give the tank a head start.", ask = function(guid) AskWait(guid) end } },
     { "Activities", flat = true,
@@ -95,7 +132,7 @@ local CATEGORIES = {
 }
 
 -- What a target's menu offers.
-local ENEMY = { attack, tankattack, pull, maxdps }
+local ENEMY = { attack, tankattack, pull }
 local FRIEND = { talk, accept, home, sellgray, sellvendor, repair }
 
 -- Button texts, built once.
@@ -111,28 +148,40 @@ for _, command in ipairs(FRIEND) do command.text = command[2] end
 -- [verb] = { label, help, whether a character with these flags is listed }
 local ROSTER = {
     add = { "Add Alt Bot", "Log in one of my other characters as a bot.", function(flags) return flags == 0 end },
-    remove = { "Dismiss Bot", "Log a bot out.", function(flags) return flags >= 2 end },
+    remove = { "Dismiss Bot", "Log a bot out.", function(flags) return Has(flags, 2) end },
 }
 
--- [guid] = its "bot" message. Two tables are reused in turn, so a roster allocates next to nothing.
-local bots, spare, incoming = {}, {}, nil
-
--- Flags: 1 may command, 2 added by me, 0 my offline character (or not in the roster).
-local function Flags(guid) return bots[guid] and tonumber(strmatch(bots[guid], "^bot %d+ (%d)")) or 0 end
-local function Name(guid) return bots[guid] and strmatch(bots[guid], "(%S+)$") or "" end
-
 local events = CreateFrame("Frame")
-
-local function Send(message)
-    SendAddonMessage("SQUIRE", message, "WHISPER", UnitName("player"))
-end
 
 local pending = 0 -- replies still expected
 
 local function Request(message)
+    if not SquireReady then return end
     pending = pending + 1
     events:RegisterEvent("CHAT_MSG_ADDON")
-    Send(message or "bots")
+    SquireSend(message or "bots")
+end
+
+-- Only a friendly NPC can offer services, and only a group with bots of mine can use them.
+local function AskServices()
+    if UnitExists("target") and not UnitPlayerControlled("target") and not UnitCanAttack("player", "target")
+        and Commandable(0) then
+        Request("npc")
+    end
+end
+
+-- playerbots names specs like "resto pve"; by class id, as the client has no lookup for it.
+local CLASSES = { "Warrior", "Paladin", "Hunter", "Rogue", "Priest", "Death Knight", "Shaman", "Mage", "Warlock",
+    [11] = "Druid" }
+local WORDS = { affli = "Affliction", as = "Assassination", bm = "Beast Mastery", demo = "Demonology",
+    destro = "Destruction", disc = "Discipline", ele = "Elemental", enh = "Enhancement", mm = "Marksmanship",
+    prot = "Protection", resto = "Restoration", ret = "Retribution", surv = "Survival" }
+local function Word(word) return WORDS[word] or (gsub(word, "^%l", strupper)) end
+
+-- "resto pve" of a druid is "Restoration Druid - PVE".
+local function SpecName(name, class)
+    local spec, mode = strmatch(name, "^(.-) (pv[ep])$")
+    return (gsub(spec or name, "%S+", Word)) .. " " .. (CLASSES[class] or "") .. (mode and " - " .. strupper(mode) or "")
 end
 
 local ShowSpecs -- defined below
@@ -150,21 +199,36 @@ delay:SetScript("OnUpdate", function(self, elapsed)
     end
 end)
 
+local function RequestSoon()
+    delay.left = 1
+    delay:Show()
+end
+SquireWhenReady(RequestSoon) -- a roster asked for before the handshake finished was dropped
+
 events:RegisterEvent("PLAYER_ENTERING_WORLD")
 events:RegisterEvent("PARTY_MEMBERS_CHANGED")
 events:RegisterEvent("RAID_ROSTER_UPDATE")
+events:RegisterEvent("PLAYER_TARGET_CHANGED")
 events:SetScript("OnEvent", function(_, event, prefix, message, _, sender)
-    if event ~= "CHAT_MSG_ADDON" then
-        delay.left = 1
-        delay:Show()
+    if event == "PLAYER_TARGET_CHANGED" then
+        wipe(services)
+        AskServices()
+    elseif event ~= "CHAT_MSG_ADDON" then
+        RequestSoon()
     elseif prefix ~= "SQUIRE" or sender ~= UnitName("player") then
         return
     elseif message == "bots" then
         incoming = wipe(spare)
-    elseif message == "bots end" or message == "specs end" then
+    elseif message == "npc" then
+        wipe(services)
+    elseif message == "bots end" or message == "specs end" or message == "npc end" then
         if message == "bots end" then
-            if incoming then bots, spare, incoming = incoming, bots, nil end
-        elseif specs then
+            if incoming then
+                local had = Commandable(0)
+                bots, spare, incoming = incoming, bots, nil
+                if not had then AskServices() end -- a target picked before I had bots
+            end
+        elseif message == "specs end" and specs then
             ShowSpecs(specs[1], specs[2])
             specs = nil
         end
@@ -173,19 +237,23 @@ events:SetScript("OnEvent", function(_, event, prefix, message, _, sender)
             pending = 0
             events:UnregisterEvent("CHAT_MSG_ADDON")
         end
-    elseif strmatch(message, "^specs %d+$") then
-        specs = { strmatch(message, "%d+"), {} }
+    elseif strmatch(message, "^specs %d+ %d+$") then
+        local guid, class = strmatch(message, "(%d+) (%d+)")
+        specs = { guid, {}, tonumber(class) }
     elseif specs and strmatch(message, "^spec ") then
         local index, name = strmatch(message, "^spec (%d+) (.+)$")
-        specs[2][tonumber(index)] = name
+        specs[2][tonumber(index)] = SpecName(name, specs[3])
+    elseif strmatch(message, "^npc ") then
+        local guid, offered = strmatch(message, "^npc (%d+) (%d+)$")
+        if guid then services[tonumber(guid)] = tonumber(offered) end
     elseif incoming then
-        local guid = strmatch(message, "^bot (%d+) %d ")
+        local guid = strmatch(message, "^bot (%d+) %d+ ")
         if guid then incoming[tonumber(guid)] = message end
     end
 end)
 
 local function OnClick(_, message, value)
-    Send(value and message .. " " .. value or message)
+    SquireSend(value and message .. " " .. value or message)
     CloseDropDownMenus()
 end
 
@@ -281,7 +349,7 @@ StaticPopupDialogs["SQUIRE_CONFIRM"] = {
     text = "%s?",
     button1 = YES,
     button2 = NO,
-    OnAccept = function(_, message) Send(message) end,
+    OnAccept = function(_, message) SquireSend(message) end,
     timeout = 0,
     hideOnEscape = 1,
     whileDead = 1,
@@ -296,7 +364,7 @@ StaticPopupDialogs["SQUIRE_NUMBER"] = {
     -- data: { message without the number, largest allowed }
     OnAccept = function(self, data)
         local number = tonumber(self.editBox:GetText())
-        if number and number >= 0 and number <= data[2] and number % 1 == 0 then Send(data[1] .. " " .. number) end
+        if number and number >= 0 and number <= data[2] and number % 1 == 0 then SquireSend(data[1] .. " " .. number) end
     end,
     EditBoxOnEnterPressed = function(self) StaticPopup_OnClick(self:GetParent(), 1) end,
     EditBoxOnEscapePressed = function(self) self:GetParent():Hide() end,
@@ -334,18 +402,6 @@ end
 function AskWait(guid)
     AskNumber("Seconds to wait before attacking (0 to stop waiting)", "waitattack " .. guid, 99)
 end
-
-local RAID, PARTY = {}, { "player", "party1", "party2", "party3", "party4" }
-for i = 1, 40 do RAID[i] = "raid" .. i end
-
--- The group's unit ids, and how many of them are in use.
-local function Members()
-    local raid = GetNumRaidMembers()
-    if raid > 0 then return RAID, raid end
-    return PARTY, GetNumPartyMembers() + 1
-end
-
-local function Guid(unit) return tonumber(strsub(UnitGUID(unit), -8), 16) end
 
 function FillFocus(level, guid)
     local message = "focus " .. guid
@@ -397,11 +453,30 @@ local function Run(_, command, guid)
     end
 end
 
+local function Applies(command, guid) return not command.when or command.when(guid) end
+
+-- Whether a target's menu offers the command; for the group, one bot it serves is enough.
+local function Serves(command, guid)
+    if not command.npc then return Applies(command, guid) end
+    if guid ~= 0 then return Has(services[guid] or 0, command.npc) end
+    for _, offered in pairs(services) do
+        if Has(offered, command.npc) then return true end
+    end
+    return false
+end
+
+local function ServesAny(commands, guid)
+    for _, command in ipairs(commands) do
+        if Serves(command, guid) then return true end
+    end
+    return false
+end
+
 -- The commands that apply, from the first one on.
-local function AddCommands(level, commands, first, guid)
+local function AddCommands(level, commands, first, guid, offered)
     for i = first, #commands do
         local command = commands[i]
-        if not command.when or command.when(guid) then
+        if (offered or Applies)(command, guid) then
             if command.fill then
                 AddSubmenu(level, command.text, command, guid)
             else
@@ -433,7 +508,7 @@ local function FillRoster(level, _, roster)
 end
 for verb, roster in pairs(ROSTER) do roster.verb, roster.fill = verb, FillRoster end
 
-local function FillBot(level, guid, commands) AddCommands(level, commands, 1, guid) end
+local function FillBot(level, guid, commands) AddCommands(level, commands, 1, guid, Serves) end
 ENEMY.fill, FRIEND.fill = FillBot, FillBot
 
 local function AddActions(guid)
@@ -471,8 +546,8 @@ local function Offer(unit, fill)
     if flags > 0 then
         if fill then
             grouped = UnitInParty(unit) or UnitInRaid(unit)
-            if flags % 2 == 1 then AddActions(guid) end
-            if flags >= 2 then Add(2, ROSTER.remove[1], ROSTER.remove[2], OnClick, "remove", guid) end
+            if Has(flags, 1) then AddActions(guid) end
+            if Has(flags, 2) then Add(2, ROSTER.remove[1], ROSTER.remove[2], OnClick, "remove", guid) end
         end
         return true
     end
@@ -484,13 +559,13 @@ local function Offer(unit, fill)
     local units, count, found = Members()
     for i = 1, count do
         local bot = Guid(units[i])
-        if Flags(bot) % 2 == 1 then
+        if Has(Flags(bot), 1) and ServesAny(commands, bot) then
             if not fill then return true end
             if not found then
                 found = true
                 if Leading() then
                     Add(2, "All Bots")
-                    AddCommands(2, commands, 1, 0)
+                    FillBot(2, 0, commands)
                 end
                 Add(2, "One Bot")
             end
@@ -517,11 +592,12 @@ end
 local SQUIRE = { fill = function(_, unit) Offer(unit, true) end }
 
 hooksecurefunc("UnitPopup_ShowMenu", function(_, _, unit)
-    if UIDROPDOWNMENU_MENU_LEVEL > 1 then return end
+    if not SquireReady or UIDROPDOWNMENU_MENU_LEVEL > 1 then return end
     if Offer(unit) then
         AddSubmenu(1, "Squire", SQUIRE, unit)
         MoveToTop()
     end
     wipe(specNames)
     if unit then Request() end -- for the next time a menu opens
+    if unit == "target" then AskServices() end
 end)

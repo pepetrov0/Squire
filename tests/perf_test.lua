@@ -133,7 +133,7 @@ local function menus()
 
     local roster = { "bots" }
     for guid = 2, 50 do
-        roster[#roster + 1] = format("bot %d %d Unit%d", guid, guid <= 40 and 3 or 0, guid)
+        roster[#roster + 1] = format("bot %d %d Unit%d", guid, guid <= 40 and 15 or 0, guid)
     end
     roster[#roster + 1] = "bots end"
 

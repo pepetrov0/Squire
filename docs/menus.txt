@@ -23,10 +23,10 @@ inside it.
   | Spread Out >               |
   | [Combat]                   |
   | Attack                     |
-  | Tank Attack                |
-  | Pull                       |
+  | Tank Attack          (a)   |
+  | Pull                 (a)   |
   | Max DPS                    |
-  | Focus Heal >               |
+  | Focus Heal >         (b)   |
   | Range >                    |
   | Wait Before Attacking...   |
   | [Activities]               |
@@ -43,6 +43,9 @@ inside it.
   |   Dismiss Bot >            |   (one, or all in my group)
   | Dismiss Bot                |   (a bot's menu, only for bots I added)
   +----------------------------+
+
+  (a) tanks only; for the group, if it has one
+  (b) healers only; likewise
 
   Solo: only the "Bots" section.
 
@@ -75,12 +78,15 @@ THE SUBMENUS  (menus 1 and 2)
   |   Attack               |         |   Talk / Turn In Quests |
   |   Tank Attack          |         |   Accept All Quests     |
   |   Pull                 |         |   Set Hearthstone Here  |
-  |   Max DPS              |         |   Sell Junk             |
-  | One Bot                |         |   Sell Unneeded Items   |
-  |   Botty >              |         |   Repair                |
-  |   Healbot >            |         | One Bot                 |
-  +------------------------+         |   Botty >               |
+  | One Bot                |         |   Sell Junk             |
+  |   Botty >              |         |   Sell Unneeded Items   |
+  |   Healbot >            |         |   Repair                |
+  +------------------------+         | One Bot                 |
+                                     |   Botty >               |
                                      |   Healbot >             |
   "Botty >" holds the same          +-------------------------+
   actions for that bot alone.
                                      "All Bots" needs me to lead.
+  Tank Attack and Pull are for tanks only.
+  An NPC entry shows only if the NPC has that service: a turn-in or a quest
+  for the bot, an innkeeper, a vendor, repairs. With none, no Squire entry.

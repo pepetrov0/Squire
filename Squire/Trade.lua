@@ -18,10 +18,6 @@ local data, incoming  -- the one shown and the one being received, nil when ther
 -- Captures: itemId, count, enchantId, three gems, randomPropertyId, suffixFactor, offered.
 local ITEM = "^item %d+ %d+ (%d+) (%d+) (%d+) (%d+) (%d+) (%d+) (%-?%d+) (%d+) (%d)"
 
-local function Send(message)
-    SendAddonMessage("SQUIRE", message, "WHISPER", UnitName("player"))
-end
-
 local function ItemString(message)
     local id, _, enchant, gem1, gem2, gem3, random, factor = strmatch(message, ITEM)
     return format("item:%s:%s:%s:%s:%s:0:%s:%s", id, enchant, gem1, gem2, gem3, random, factor)
@@ -43,7 +39,7 @@ local function ItemButton_OnClick(self, button)
         if link then HandleModifiedItemClick(link) end
     elseif button == "RightButton" then
         PlaySound("igAbilityIconDrop") -- the client only plays a sound for my own items
-        Send(format("item %d %d", self:GetParent():GetID(), self:GetID()))
+        SquireSend(format("item %d %d", self:GetParent():GetID(), self:GetID()))
     end
 end
 
@@ -74,7 +70,7 @@ StaticPopupDialogs["SQUIRE_TRADE_GOLD"] = {
     hasMoneyInputFrame = 1,
     OnAccept = function(self)
         local copper = math.min(MoneyInputFrame_GetCopper(self.moneyInputFrame), data and data.money or 0)
-        if copper > 0 then Send("gold " .. copper) end
+        if copper > 0 then SquireSend("gold " .. copper) end
     end,
     EditBoxOnEnterPressed = function(self)
         StaticPopup_OnClick(self:GetParent():GetParent(), 1)
@@ -368,8 +364,11 @@ local request = CreateFrame("Frame")
 request:Hide()
 request:SetScript("OnUpdate", function(self)
     self:Hide()
-    Send("inv")
+    SquireSend("inv")
 end)
+
+local trading
+SquireWhenReady(function() if trading then request:Show() end end)
 
 local events = CreateFrame("Frame")
 events:RegisterEvent("TRADE_SHOW")
@@ -381,11 +380,12 @@ events:SetScript("OnEvent", function(_, event, prefix, message, _, sender)
     elseif event == "TRADE_CLOSED" then
         -- Raids send a lot of addon traffic, so listen only during a trade.
         events:UnregisterEvent("CHAT_MSG_ADDON")
-        data, incoming = nil, nil
+        trading, data, incoming = false, nil, nil
         request:Hide()
         StaticPopup_Hide("SQUIRE_TRADE_GOLD")
         Refresh()
     else
+        trading = true
         events:RegisterEvent("CHAT_MSG_ADDON")
         request:Show()
     end

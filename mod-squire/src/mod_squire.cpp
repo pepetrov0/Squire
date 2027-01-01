@@ -1,9 +1,11 @@
 #include "Bag.h"
 #include "CharacterCache.h"
 #include "Chat.h"
+#include "Creature.h"
 #include "DatabaseEnv.h"
 #include "Group.h"
 #include "ObjectAccessor.h"
+#include "ObjectMgr.h"
 #include "Player.h"
 #include "PlayerbotAI.h"
 #include "PlayerbotAIConfig.h"
@@ -19,6 +21,7 @@
 namespace
 {
 std::string const PREFIX = "SQUIRE\t";
+uint32 const VERSION = 1000; // of the protocol; the addon refuses any other, so bump both together
 
 void Send(Player* player, std::string const& message)
 {
@@ -119,6 +122,66 @@ PlayerbotAI* CommandableAI(Player* player, Player* bot)
     return botAI && botAI->GetSecurity()->CheckLevelFor(PLAYERBOT_SECURITY_ALLOW_ALL, true, player) ? botAI : nullptr;
 }
 
+// The roster flags for a bot's role: 4 tank, 8 healer.
+uint32 Roles(PlayerbotAI* botAI)
+{
+    return (botAI->ContainsStrategy(STRATEGY_TYPE_TANK) ? 4 : 0) |
+        (botAI->ContainsStrategy(STRATEGY_TYPE_HEAL) ? 8 : 0);
+}
+
+// What the NPC can do for the bot: 1 take a turn-in, 2 give a quest, 4 buy, 8 repair, 16 be its home.
+uint32 Services(Player* player, Player* bot, Creature* npc)
+{
+    uint32 services = (npc->IsVendor() ? 4 : 0) | (npc->IsArmorer() ? 8 : 0) | (npc->IsInnkeeper() ? 16 : 0);
+    if (!npc->IsQuestGiver())
+        return services;
+
+    auto const ends = sObjectMgr->GetCreatureQuestInvolvedRelationBounds(npc->GetEntry());
+    for (auto it = ends.first; it != ends.second; ++it)
+    {
+        QuestStatus const status = bot->GetQuestStatus(it->second);
+        // Playerbots may complete the bot's quest from the player's when it talks.
+        if (status == QUEST_STATUS_COMPLETE || (sPlayerbotAIConfig.SyncQuestWithPlayer &&
+            status == QUEST_STATUS_INCOMPLETE && player->GetQuestStatus(it->second) == QUEST_STATUS_COMPLETE))
+        {
+            services |= 1;
+            break;
+        }
+    }
+
+    auto const starts = sObjectMgr->GetCreatureQuestRelationBounds(npc->GetEntry());
+    for (auto it = starts.first; it != starts.second; ++it)
+    {
+        Quest const* quest = sObjectMgr->GetQuestTemplate(it->second);
+        if (quest && bot->CanTakeQuest(quest, false) && bot->CanAddQuest(quest, false))
+        {
+            services |= 2;
+            break;
+        }
+    }
+
+    return services;
+}
+
+// What the player's target offers each bot of the group.
+void SendNpc(Player* player)
+{
+    Send(player, "npc");
+    Creature* npc = ObjectAccessor::GetCreature(*player, player->GetTarget());
+    Group* group = player->GetGroup();
+    if (npc && group && (npc->IsQuestGiver() || npc->IsVendor() || npc->IsArmorer() || npc->IsInnkeeper()))
+        for (auto const& member : group->GetMemberSlots())
+        {
+            Player* bot = ObjectAccessor::FindPlayer(member.guid);
+            if (!CommandableAI(player, bot))
+                continue;
+
+            if (uint32 const services = Services(player, bot, npc))
+                Send(player, Acore::StringFormat("npc {} {}", member.guid.GetCounter(), services));
+        }
+    Send(player, "npc end");
+}
+
 // The group's bots, the bots the player added, and the offline characters among those queried.
 void SendBots(Player* player, QueryResult characters)
 {
@@ -128,15 +191,16 @@ void SendBots(Player* player, QueryResult characters)
         for (auto const& member : group->GetMemberSlots())
         {
             Player* bot = ObjectAccessor::FindPlayer(member.guid);
-            if (CommandableAI(player, bot))
-                bots[member.guid] = {1, bot->GetName()};
+            if (PlayerbotAI* botAI = CommandableAI(player, bot))
+                bots[member.guid] = {1 | Roles(botAI), bot->GetName()};
         }
 
     if (PlayerbotMgr* mgr = PlayerbotsMgr::instance().GetPlayerbotMgr(player))
         for (auto it = mgr->GetPlayerBotsBegin(); it != mgr->GetPlayerBotsEnd(); ++it)
         {
             auto& entry = bots[it->first];
-            entry.first |= CommandableAI(player, it->second) ? 3 : 2;
+            PlayerbotAI* botAI = CommandableAI(player, it->second);
+            entry.first |= botAI ? 3 | Roles(botAI) : 2;
             entry.second = it->second->GetName();
         }
 
@@ -271,7 +335,8 @@ void HandleSpec(Player* player, std::string const& verb, std::istringstream& in)
     std::vector<std::string> const specs = CommandableAI(player, bot) ? Specs(bot) : std::vector<std::string>();
     if (verb == "specs")
     {
-        Send(player, "specs " + std::to_string(guid));
+        // No specs means no class either: it is not this player's to ask about.
+        Send(player, Acore::StringFormat("specs {} {}", guid, specs.empty() ? 0 : uint32(bot->getClass())));
         for (std::size_t i = 0; i < specs.size(); ++i)
             Send(player, Acore::StringFormat("spec {} {}", i + 1, specs[i]));
         Send(player, "specs end");
@@ -304,6 +369,12 @@ void Handle(Player* player, std::string const& request)
     std::string verb;
     in >> verb;
 
+    if (verb == "version")
+    {
+        Send(player, "version " + std::to_string(VERSION));
+        return;
+    }
+
     if (verb == "specs" || verb == "spec")
     {
         HandleSpec(player, verb, in);
@@ -313,6 +384,12 @@ void Handle(Player* player, std::string const& request)
     if (verb == "bots")
     {
         RequestBots(player);
+        return;
+    }
+
+    if (verb == "npc")
+    {
+        SendNpc(player);
         return;
     }
 
