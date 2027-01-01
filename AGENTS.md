@@ -22,6 +22,7 @@ rsync -a --delete mod-squire/ "$AZEROTHCORE_DIR/modules/mod-squire/"
 ## Rules
 
 - Extend the Blizzard UI. Add a standalone window only when no existing frame can reasonably hold the feature.
+- The module is request/reply only: it reports server data and passes commands through. Decisions about what to send and show belong in the addon.
 - mod-playerbots owns bot behaviour. Squire controls it; it does not reimplement it.
 - Don't patch AzerothCore core or mod-playerbots from this repo.
 - Check the 3.3.5a API before using a Lua function or frame: most online docs describe newer clients.

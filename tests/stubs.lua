@@ -100,6 +100,8 @@ function env.loadMenu()
     UnitPopupMenus = {}
     hooksecurefunc = function(_, f) env.hook = f end
     UnitInRaid = nop
+    UnitIsDead, UnitIsGhost = nop, nop
+    DEFAULT_CHAT_FRAME = { AddMessage = nop }
     UnitExists, UnitCanAttack, UnitPlayerControlled = nop, nop, nop
     -- The client's dropdown lists, reduced to what the menus touch.
     UIDROPDOWNMENU_MAXBUTTONS, UIDROPDOWNMENU_BUTTON_HEIGHT = 60, 16
@@ -141,7 +143,6 @@ function env.loadMenu()
     end
     GetNumRaidMembers = function() return 0 end
     strsub, strupper, gsub, gmatch, strfind = string.sub, string.upper, string.gsub, string.gmatch, string.find
-    dofile("Squire/Strategies.lua")
     env.load("Squire/Menu.lua")
 end
 

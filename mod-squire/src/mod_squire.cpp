@@ -1,9 +1,10 @@
 #include "AiObjectContext.h"
 #include "Bag.h"
-#include "CharacterCache.h"
 #include "Chat.h"
 #include "Creature.h"
 #include "DatabaseEnv.h"
+#include "EventProcessor.h"
+#include "GameTime.h"
 #include "Group.h"
 #include "ObjectAccessor.h"
 #include "ObjectMgr.h"
@@ -18,14 +19,13 @@
 #include "TradeData.h"
 #include "WorldSession.h"
 #include <map>
-#include <set>
 #include <sstream>
 #include <vector>
 
 namespace
 {
 std::string const PREFIX = "SQUIRE\t";
-uint32 const VERSION = 1001; // of the protocol; the addon refuses any other, so bump both together
+uint32 const VERSION = 1004; // of the protocol; the addon refuses any other, so bump both together
 
 void Send(Player* player, std::string const& message)
 {
@@ -126,11 +126,12 @@ PlayerbotAI* CommandableAI(Player* player, Player* bot)
     return botAI && botAI->GetSecurity()->CheckLevelFor(PLAYERBOT_SECURITY_ALLOW_ALL, true, player) ? botAI : nullptr;
 }
 
-// The roster flags for a bot's role: 4 tank, 8 healer.
+// The roster flags for what a bot does: 4 tank, 8 healer, 16 favours someone when healing.
 uint32 Roles(PlayerbotAI* botAI)
 {
     return (botAI->ContainsStrategy(STRATEGY_TYPE_TANK) ? 4 : 0) |
-        (botAI->ContainsStrategy(STRATEGY_TYPE_HEAL) ? 8 : 0);
+        (botAI->ContainsStrategy(STRATEGY_TYPE_HEAL) ? 8 : 0) |
+        (botAI->HasStrategy("focus heal targets", BOT_STATE_COMBAT) ? 16 : 0);
 }
 
 // What the NPC can do for the bot: 1 take a turn-in, 2 give a quest, 4 buy, 8 repair, 16 be its home.
@@ -251,27 +252,6 @@ void Command(Player* player, Player* bot, std::string const& command)
         botAI->HandleCommand(CHAT_MSG_WHISPER, sPlayerbotAIConfig.CommandPrefix + command, player);
 }
 
-// The playerbots command behind each verb that takes no argument.
-std::map<std::string, std::string> const COMMANDS = {
-    {"follow", "follow"}, {"stay", "stay"}, {"flee", "flee"}, {"runaway", "runaway"}, {"summon", "summon"},
-    {"attack", "attack"}, {"tankattack", "tank attack"}, {"pull", "pull"}, {"maxdps", "max dps"},
-    {"grind", "grind"}, {"home", "home"}, {"talk", "talk"}, {"accept", "accept *"},
-    {"sellgray", "s gray"}, {"sellvendor", "s vendor"}, {"repair", "repair"},
-    {"maintenance", "maintenance"}, {"upgrade", "equip upgrade"},
-    {"release", "release"}, {"revive", "revive"}, {"eat", "eat"}, {"drink", "drink"}, {"wipe", "wipe"},
-    {"ready", "ready"}, {"rebuff", "rebuff"}, {"invite", "invite"}, {"leave", "leave"}, {"giveleader", "give leader"},
-    {"unstick", "reset"}, {"resetai", "reset botAI"},
-};
-
-// Verbs whose argument picks one of these, counting from 1.
-std::map<std::string, std::vector<std::string>> const CHOICES = {
-    {"formation", {"chaos", "near", "queue", "circle", "line", "shield", "arrow", "melee", "far"}},
-    {"disperse", {"enable", "disable", "increase", "decrease"}},
-    {"chat", {"whisper", "party", "guild", "raid"}},
-};
-
-std::vector<std::string> const RANGES = {"spell", "heal", "shoot", "flee"};
-
 // The bot guid names, or for 0 every commandable bot of the group the player leads.
 std::vector<PlayerbotAI*> Bots(Player* player, uint32 guid)
 {
@@ -289,177 +269,66 @@ std::vector<PlayerbotAI*> Bots(Player* player, uint32 guid)
     return bots;
 }
 
-// Comma-separated, over as many messages as it takes to stay within 255 bytes.
-void SendList(Player* player, std::string const& head, std::set<std::string> const& names)
+// "reset" does what "reset botAI" does, and "strat" turns one strategy on or off. These change the
+// engine directly, not by chat command, so they take effect in the order they are sent.
+void Reset(Player* player, uint32 guid)
 {
-    std::string line;
-    for (std::string const& name : names)
-    {
-        if (!line.empty() && head.size() + line.size() + name.size() > 240)
-        {
-            Send(player, head + line);
-            line.clear();
-        }
-        line += (line.empty() ? "" : ",") + name;
-    }
-    if (!line.empty())
-        Send(player, head + line);
-}
-
-// For the group, a strategy is on only if every bot that has it has it on.
-void SendStrategies(Player* player, uint32 guid)
-{
-    std::set<std::string> has, off[3], on[3];
     for (PlayerbotAI* botAI : Bots(player, guid))
-        for (std::string const& name : botAI->GetAiObjectContext()->GetSupportedStrategies())
-        {
-            // A class may know a strategy under another name, such as a priest's "aoe" as "shadow aoe".
-            Strategy* strategy = botAI->GetAiObjectContext()->GetStrategy(name);
-            if (!strategy)
-                continue;
-
-            has.insert(name);
-            for (uint32 state = BOT_STATE_COMBAT; state <= BOT_STATE_DEAD; ++state)
-                (botAI->HasStrategy(strategy->getName(), BotState(state)) ? on : off)[state].insert(name);
-        }
-
-    Send(player, "strats " + std::to_string(guid));
-    SendList(player, "has ", has);
-    for (uint32 state = 0; state < 3; ++state)
     {
-        for (std::string const& name : off[state])
-            on[state].erase(name);
-        SendList(player, "on " + std::to_string(state + 1) + " ", on[state]);
+        PlayerbotRepository::instance().Reset(botAI);
+        botAI->ResetStrategies(false);
     }
-    Send(player, "strats end");
 }
 
-// "strat" turns one strategy on or off, "stratreset" restores a state's defaults. These change the
-// engine directly, not by chat command, so they still work on a bot that has stopped listening.
-void HandleStrategy(Player* player, std::string const& verb, std::istringstream& in)
+void ChangeStrategy(Player* player, std::istringstream& in)
 {
     uint32 guid = 0, state = 0, on = 0;
-    if (!(in >> guid >> state) || state < 1 || state > 3)
-        return;
-
     std::string name;
-    if (verb == "strat" && (!(in >> on >> std::ws) || on > 1 || !std::getline(in, name)))
+    if (!(in >> guid >> state >> on >> std::ws) || state < 1 || state > 3 || on > 1 || !std::getline(in, name))
         return;
 
-    BotState const type = BotState(state - 1);
     for (PlayerbotAI* botAI : Bots(player, guid))
     {
-        if (verb == "strat")
-        {
-            // Only a whole, known name: a comma would smuggle in further changes.
-            if (!botAI->GetAiObjectContext()->GetSupportedStrategies().count(name))
-                continue;
+        // Only a whole, known name: a comma would smuggle in further changes.
+        if (!botAI->GetAiObjectContext()->GetSupportedStrategies().count(name))
+            continue;
 
-            botAI->ChangeStrategy((on ? "+" : "-") + name, type);
-        }
-        else if (type == BOT_STATE_DEAD)
-            botAI->ChangeStrategy("+dead,+chat,+default,+follow", type); // playerbots has no dead reset
-        else
-            botAI->SelectiveResetStrategies(type);
-
+        botAI->ChangeStrategy((on ? "+" : "-") + name, BotState(state - 1));
         PlayerbotRepository::instance().Save(botAI);
     }
 }
 
-// The playerbots commands a request stands for, none if it is not a valid one.
-std::vector<std::string> Commands(Player* player, std::string const& verb, std::istringstream& in)
+// A bot orders commands it receives together as it likes, so they are handed to it this far apart.
+Milliseconds const SPACING(100);
+EventProcessor delayed; // run on the world thread, where chat is handled too
+std::map<ObjectGuid, Milliseconds> nextCommand; // when each bot may be handed another
+
+void Queue(Player* player, Player* bot, std::string const& command)
 {
-    if (auto const it = COMMANDS.find(verb); it != COMMANDS.end())
-        return {it->second};
+    Milliseconds const now = GameTime::GetGameTimeMS();
+    Milliseconds& next = nextCommand[bot->GetGUID()];
+    Milliseconds const wait = next > now ? next - now : Milliseconds(0);
+    next = now + wait + SPACING;
 
-    uint32 value = 0;
-    if (!(in >> value))
-        return {};
-
-    if (auto const it = CHOICES.find(verb); it != CHOICES.end())
+    if (wait == Milliseconds(0))
     {
-        if (value < 1 || value > it->second.size())
-            return {};
-
-        return {verb + " " + it->second[value - 1]};
-    }
-
-    if (verb == "range")
-    {
-        uint32 yards = 0;
-        if (value < 1 || value > RANGES.size() || !(in >> yards) || yards > 100)
-            return {};
-
-        return {"range " + RANGES[value - 1] + " " + std::to_string(yards)};
-    }
-
-    if (verb == "waitattack" && value <= 99)
-        // The time only counts while the strategy is on.
-        return {"wait for attack time " + std::to_string(value),
-            value ? "co +wait for attack" : "co -wait for attack"};
-
-    if (verb == "focus")
-    {
-        if (!value)
-            return {"focus heal clear"};
-
-        ObjectGuid const guid = ObjectGuid::Create<HighGuid::Player>(value);
-        std::string name;
-        Group* group = player->GetGroup();
-        if (group && group->IsMember(guid) && sCharacterCache->GetCharacterNameByGuid(guid, name))
-            return {"focus heal +" + name};
-    }
-
-    return {};
-}
-
-// The premade talent specs of the bot's class, numbered from 1.
-std::vector<std::string> Specs(Player* bot)
-{
-    std::vector<std::string> specs;
-    for (uint32 i = 0; i < MAX_SPECNO && !sPlayerbotAIConfig.PremadeSpecName[bot->getClass()][i].empty(); ++i)
-        specs.push_back(sPlayerbotAIConfig.PremadeSpecName[bot->getClass()][i]);
-
-    return specs;
-}
-
-void HandleSpec(Player* player, std::string const& verb, std::istringstream& in)
-{
-    uint32 guid = 0, spec = 0;
-    if (!(in >> guid))
+        Command(player, bot, command);
         return;
-
-    // A bot that cannot be commanded has no specs, so "specs" still gets its reply.
-    Player* bot = ObjectAccessor::FindPlayerByLowGUID(guid);
-    std::vector<std::string> const specs = CommandableAI(player, bot) ? Specs(bot) : std::vector<std::string>();
-    if (verb == "specs")
-    {
-        // No specs means no class either: it is not this player's to ask about.
-        Send(player, Acore::StringFormat("specs {} {}", guid, specs.empty() ? 0 : uint32(bot->getClass())));
-        for (std::size_t i = 0; i < specs.size(); ++i)
-            Send(player, Acore::StringFormat("spec {} {}", i + 1, specs[i]));
-        Send(player, "specs end");
     }
-    else if (in >> spec && spec >= 1 && spec <= specs.size())
-        Command(player, bot, "talents spec " + specs[spec - 1]);
+
+    // Either may log out or lose permission while it waits, so both are looked up again.
+    delayed.AddEventAtOffset([from = player->GetGUID(), to = bot->GetGUID(), command]
+    {
+        if (Player* sender = ObjectAccessor::FindPlayer(from))
+            Command(sender, ObjectAccessor::FindPlayer(to), command);
+    }, wait);
 }
 
 // guid 0 means every bot in the group, which only its leader may ask for.
 void CommandBots(Player* player, uint32 guid, std::string const& command)
 {
-    if (guid)
-    {
-        Command(player, ObjectAccessor::FindPlayerByLowGUID(guid), command);
-        return;
-    }
-
-    Group* group = player->GetGroup();
-    if (!group || !group->IsLeader(player->GetGUID()))
-        return;
-
-    for (auto const& member : group->GetMemberSlots())
-        if (member.guid != player->GetGUID())
-            Command(player, ObjectAccessor::FindPlayer(member.guid), command);
+    for (PlayerbotAI* botAI : Bots(player, guid))
+        Queue(player, botAI->GetBot(), command);
 }
 
 void Handle(Player* player, std::string const& request)
@@ -474,29 +343,32 @@ void Handle(Player* player, std::string const& request)
         return;
     }
 
-    if (verb == "specs" || verb == "spec")
+    if (verb == "cmd")
     {
-        HandleSpec(player, verb, in);
+        uint32 guid = 0;
+        std::string command;
+        if (in >> guid >> std::ws && std::getline(in, command))
+            CommandBots(player, guid, command);
         return;
     }
 
-    if (verb == "strat" || verb == "stratreset")
+    if (verb == "reset")
     {
-        HandleStrategy(player, verb, in);
+        uint32 guid = 0;
+        if (in >> guid)
+            Reset(player, guid);
+        return;
+    }
+
+    if (verb == "strat")
+    {
+        ChangeStrategy(player, in);
         return;
     }
 
     if (verb == "bots")
     {
         RequestBots(player);
-        return;
-    }
-
-    if (verb == "strats")
-    {
-        uint32 guid = 0;
-        if (in >> guid)
-            SendStrategies(player, guid);
         return;
     }
 
@@ -525,15 +397,6 @@ void Handle(Player* player, std::string const& request)
         return;
     }
 
-    if (verb != "inv" && verb != "item" && verb != "gold")
-    {
-        uint32 guid = 0;
-        if (in >> guid)
-            for (std::string const& command : Commands(player, verb, in))
-                CommandBots(player, guid, command);
-        return;
-    }
-
     // The rest acts on the trade partner only.
     Player* bot = player->GetTrader();
     if (!CommandableAI(player, bot))
@@ -559,6 +422,14 @@ void Handle(Player* player, std::string const& request)
     }
 }
 
+class SquireWorldScript : public WorldScript
+{
+public:
+    SquireWorldScript() : WorldScript("SquireWorldScript", {WORLDHOOK_ON_UPDATE}) {}
+
+    void OnUpdate(uint32 diff) override { delayed.Update(diff); }
+};
+
 class SquirePlayerScript : public PlayerScript
 {
 public:
@@ -581,4 +452,5 @@ public:
 void Addmod_squireScripts()
 {
     new SquirePlayerScript();
+    new SquireWorldScript();
 }

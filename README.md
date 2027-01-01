@@ -17,7 +17,7 @@ Squire is a World of Warcraft addon paired with an AzerothCore module. It brings
 
 Squire is at an early stage, and currently covers **bot menus** and **trading with bots**:
 
-- **Command bots from the Squire submenu of the right-click menu:** movement, combat, quests, selling and repairing, talents, recovery and group actions, plus checkboxes for the bot's strategies in combat, out of combat and while dead. A bot's menu commands that bot, your own commands the whole group when you lead it, and a target's sends all bots or one at it. See [menus](docs/menus.txt).
+- **Command bots from the Squire submenu of the right-click menu:** one flat, role-aware list of one-click actions, including recommended settings. A bot's menu commands that bot, your own commands the whole group when you lead it, and a target's sends every bot at it. See [menus](docs/menus.txt).
 - **Add and dismiss alt bots** from your own menu.
 - **See the bot's bags** next to your own while the trade window is open.
 - **Move items with a right-click**, into or out of the trade. Soulbound items go to the "will not be traded" slot.

@@ -27,10 +27,18 @@ local function used()
     return collectgarbage("count")
 end
 
+-- Lua doubles its string table and its stack as they fill, and halves them when collecting. Either
+-- step would be counted against whichever measurement it lands in, so: hold enough strings to stay
+-- clear of a string table step, and grow the stack again after collecting.
+local padding = {}
+for i = 1, 2000 do padding[i] = "padding" .. i end
+local function deep(n) if n > 0 then deep(n - 1) end end
+
 -- KB allocated by f, counting what would later be collected.
 local function allocated(f, ...)
     used()
     collectgarbage("stop")
+    deep(40)
     local before = collectgarbage("count")
     f(...)
     local kb = collectgarbage("count") - before
@@ -144,22 +152,13 @@ local function menus()
         if level == 1 then UIDropDownMenu_AddButton(env.title) end
         if level == 2 then
             local squire = lists[1].buttons[2]
-            squire.arg2 = unit -- as if that unit's menu had just opened
+            squire.arg1 = unit -- as if that unit's menu had just opened
             return squire.enter(squire)
         end
         UIDROPDOWNMENU_MENU_LEVEL = level
         env.hook(nil, nil, unit)
     end
     env.title = { text = "Name" }
-    -- { name, the unit whose submenu opens it, the entries to hover }
-    local popups = {
-        { "category", "player", "Death" },
-        { "choices", "player", "Formation" },
-        { "focus target", "player", "Focus Heal" },
-        { "alt bot", "player", "Add Alt Bot" },
-        { "dismiss", "player", "Dismiss Bot" },
-        { "one bot", "target", "Unit2" },
-    }
 
     local function visit()
         for _, unit in ipairs({ "player", "raid2", "target" }) do
@@ -177,69 +176,12 @@ local function menus()
     check("retained: menus and a roster of 49", used() - empty, 16, "KB")
     check("allocated: unchanged roster reply", allocated(function() open("player", 1) receive(roster) end), 4, "KB")
     for _, case in ipairs({ { "own", "player" }, { "bot's", "raid2" }, { "target's", "target" } }) do
-        check("allocated: " .. case[1] .. " Squire submenu", allocated(open, case[2], 2), 4, "KB")
-    end
-    local function hover(text)
-        for level = #lists, 2, -1 do
-            for i = 1, lists[level].shown and lists[level].numButtons or 0 do
-                local button = lists[level].buttons[i]
-                if button.label == text then return button.enter(button) end
-            end
-        end
-        error("no entry " .. text)
-    end
-    local function popup(case)
         open(case[2], 2)
-        for i = 3, #case do hover(case[i]) end
-    end
-
-    for _, case in ipairs(popups) do
-        popup(case) -- hooks the buttons on a first visit
-        check("allocated: " .. case[1] .. " submenu", allocated(popup, case), 4, "KB")
+        check("allocated: " .. case[1] .. " Squire submenu", allocated(open, case[2], 2), 4, "KB")
         local start = os.clock()
-        for _ = 1, 500 do popup(case) end
-        check("CPU time: " .. case[1] .. " submenu", (os.clock() - start) * 1000 / 500, 1, "ms")
+        for _ = 1, 500 do open(case[2], 2) end
+        check("CPU time: " .. case[1] .. " Squire submenu", (os.clock() - start) * 1000 / 500, 1, "ms")
     end
-    -- The largest strategy reply: every listed strategy supported, and on in all three states.
-    local names, seen = {}, {}
-    for _, block in ipairs(SquireStrategies) do
-        for i = 3, #block do
-            local name = block[i][1]
-            if not seen[name] then seen[name], names[#names + 1] = true, name end
-        end
-    end
-    local reply = { "strats 0" }
-    for _, head in ipairs({ "has ", "on 1 ", "on 2 ", "on 3 " }) do
-        for i = 1, #names, 12 do
-            reply[#reply + 1] = head .. table.concat(names, ",", i, math.min(i + 11, #names))
-        end
-    end
-    reply[#reply + 1] = "strats end"
-
-    popup({ "", "player", "In Combat" }) -- asks; the reply fills it
-    local before = used()
-    check("allocated: strategy reply", allocated(receive, reply), 32, "KB")
-    check("retained: one strategy reply", used() - before, 16, "KB")
-    for _, case in ipairs({
-        { "strategy list", "player", "In Combat" },
-        { "largest strategy category", "player", "In Combat", "Class Abilities" },
-    }) do
-        popup(case)
-        check("allocated: " .. case[1], allocated(popup, case), 8, "KB")
-        local start = os.clock()
-        for _ = 1, 500 do popup(case) end
-        check("CPU time: " .. case[1], (os.clock() - start) * 1000 / 500, 1, "ms")
-    end
-    local spent = 0
-    for _ = 1, 200 do
-        open("player", 1) -- a new menu forgets the last reply
-        receive(roster)
-        popup({ "", "player", "In Combat" }) -- so this asks again
-        local start = os.clock()
-        receive(reply)
-        spent = spent + os.clock() - start
-    end
-    check("CPU time: strategy reply", spent * 1000 / 200, 1, "ms")
 
     receive(roster)
     check("allocated: another addon's submenu", allocated(function()
