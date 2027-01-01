@@ -388,7 +388,7 @@ assert(open("player") == "", "not the leader")
 -- With ElvUI skinning dropdowns, the submenu is skinned as it opens.
 leader = true
 local skinned, highlighted = {}, 0
-ElvUI = { { GetModule = function()
+ElvUI = { { private = { skins = {} }, GetModule = function()
     return { HandleButtonHighlight = function() highlighted = highlighted + 1 end }
 end } }
 DropDownList1MenuBackdrop = { template = "Transparent" }
@@ -531,3 +531,22 @@ assert(checked() == "Follow Me", checked())
 click("Fall Back")
 open("party1")
 assert(checked() == "Fall Back", checked())
+-- With ElvUI, the third list gets its check boxes, which ElvUI itself leaves out.
+local nop, boxes = function() end, 0
+local function check()
+    local backdrop = { Show = function(self) self.shown = true end, Hide = function(self) self.shown = false end }
+    return { Size = nop, Point = nop, SetTexture = nop, SetVertexColor = nop,
+        CreateBackdrop = function(self) self.backdrop, boxes = backdrop, boxes + 1 end }
+end
+for i = 1, UIDROPDOWNMENU_MAXBUTTONS do
+    _G["DropDownList3Button" .. i .. "Check"], DropDownList3.buttons[i].isSkinned = check(), nil
+end
+hooksecurefunc = nop
+DropDownList1MenuBackdrop.template = "Transparent"
+DropDownList3Backdrop.template, DropDownList3MenuBackdrop.template = "Transparent", "Transparent"
+ElvUI = { { media = {}, private = { skins = { dropdownCheckBoxSkin = true } },
+    GetModule = function() return { HandleButtonHighlight = nop } end } }
+submenu("party1", "Formation")
+assert(boxes == 9 and DropDownList3Button1.check.backdrop.shown, boxes)
+submenu("party1", "Formation")
+assert(boxes == 9, "skinned once")

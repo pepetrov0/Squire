@@ -595,8 +595,24 @@ local function Add(level, text, help, func, arg1, arg2, checked)
     UIDropDownMenu_AddButton(info, level)
 end
 
--- ElvUI skins new lists and buttons only when the next menu opens, so do it now, the way it
--- skinned the first list.
+local function ShowCheckBox(button)
+    if button.notCheckable then button.check.backdrop:Hide() else button.check.backdrop:Show() end
+end
+
+-- ElvUI's check box, as its dropdown skin makes it.
+local function SkinCheck(button, E)
+    local check = _G[button:GetName() .. "Check"]
+    check:Size(12)
+    check:Point("LEFT", 1, 0)
+    check:CreateBackdrop()
+    check:SetTexture(E.media.normTex)
+    check:SetVertexColor(1, 0.82, 0, 0.8)
+    button.check = check
+    hooksecurefunc(button, "Show", ShowCheckBox)
+end
+
+-- ElvUI skins a list made after its first menu only in part, and never its buttons, so do it the way
+-- it skinned the first list.
 local function Skin(level)
     local model = DropDownList1MenuBackdrop
     if not (ElvUI and model and model.template) then return end
@@ -605,8 +621,17 @@ local function Skin(level)
         local backdrop = _G[name .. suffix]
         if not backdrop.template then backdrop:SetTemplate(model.template) end
     end
-    local skins = ElvUI[1]:GetModule("Skins")
-    for i = 1, _G[name].numButtons do skins:HandleButtonHighlight(_G[name .. "Button" .. i .. "Highlight"]) end
+    local E = ElvUI[1]
+    local skins = E:GetModule("Skins")
+    for i = 1, _G[name].numButtons do
+        local button = _G[name .. "Button" .. i]
+        if not button.isSkinned then
+            skins:HandleButtonHighlight(_G[name .. "Button" .. i .. "Highlight"])
+            if E.private.skins.dropdownCheckBoxSkin then SkinCheck(button, E) end
+            button.isSkinned = true
+        end
+        if button.check then ShowCheckBox(button) end -- it was shown before it was skinned
+    end
 end
 
 local function Do(command, guid)
