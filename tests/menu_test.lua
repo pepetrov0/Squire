@@ -88,7 +88,7 @@ roster("bot 2 15 Botty", "bot 4 0 Alt") -- tank and healer
 assert(not env.events.events.CHAT_MSG_ADDON, "listens only for a reply")
 
 -- A bot: one flat list, each entry explained.
-local ACTIONS = "Movement,Follow Me,Hold Position,Fall Back,Summon to Me,Combat,Heal Me First,"
+local ACTIONS = "Movement,Follow Me,Hold Position,Fall Back,Summon to Me,Formation,Combat,Heal Me First,"
     .. "Recovery,Rest and Rebuff,Character,Equip Upgrades,Maintenance,Specialization,Manage,"
     .. "Use Recommended Settings"
 assert(open("party1") == ACTIONS .. ",Dismiss Bot", texts())
@@ -110,6 +110,16 @@ assert(sent() == "cmd 2 equip upgrade")
 open("party1")
 click("Maintenance")
 assert(sent() == "cmd 2 maintenance")
+
+-- Formations, for one bot or the group.
+for unit, guid in pairs({ party1 = 2, player = 0 }) do
+    open(unit)
+    local formation = find("Formation")
+    formation.enter(formation)
+    assert(texts() == "Loose,Near,Follow Leader,Queue,Line,Circle,Arrow,Shield,Far", texts())
+    click("Arrow")
+    assert(sent() == "cmd " .. guid .. " formation arrow", sent())
+end
 
 -- Talent specs come from the server, in the one submenu.
 open("party1")

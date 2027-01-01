@@ -1,7 +1,7 @@
 -- Bot actions in the unit menus, under one Squire entry: a bot's own menu acts on it, mine (as
 -- leader) on the whole group, and a target's on every bot. One flat list, one click per entry, no
--- dialogs. The submenus inside it are Role and Specialization.
--- Both are filled and shown here, in the client's own dropdown lists, when the mouse enters their
+-- dialogs. The submenus inside it are Formation, Role and Specialization.
+-- They are filled and shown here, in the client's own dropdown lists, when the mouse enters their
 -- entry; 3.3.5 unit menus break on a third level of their own. Menus and rosters are rebuilt often, so buttons carry plain values and nothing is built
 -- per button.
 --
@@ -52,7 +52,7 @@ local function Guid(unit)
     return value
 end
 
-local FillSpecs, FillRoles -- defined below
+local FillFormations, FillSpecs, FillRoles -- defined below
 local class -- of the bot whose menu is open, such as "PALADIN"
 
 local function Tell(guid, command) SquireSend("cmd " .. guid .. " " .. command) end
@@ -216,6 +216,7 @@ local ACTIONS = {
         { "stay", "Hold Position", "Stay where you are now." },
         { "flee", "Fall Back", "Stop fighting and follow me, until told to do something else." },
         { "summon", "Summon to Me", "Teleport to where I am." },
+        { "formation", "Formation", "Choose where it moves around me.", fill = function(...) FillFormations(...) end },
     },
     { "Combat",
         { "role", "Role", "Choose what it does in a fight.",
@@ -478,6 +479,28 @@ local function AddSubmenu(level, text, help, fill, arg)
         hooked[button] = true
         button:HookScript("OnEnter", OnEnter)
     end
+end
+
+-- { playerbots name, label, help }
+local FORMATIONS = {
+    { "chaos", "Loose", "Keep near me, shifting about. The default." },
+    { "near", "Near", "Keep close, each in its own spot." },
+    { "melee", "Follow Leader", "Follow the group leader." },
+    { "queue", "Queue", "Follow in single file." },
+    { "line", "Line", "Stand in a row beside me." },
+    { "circle", "Circle", "Ring my target, or me without one." },
+    { "arrow", "Arrow", "Tanks in front, the others behind." },
+    { "shield", "Shield", "Tanks guard the front, or damage dealers stay behind me if I tank." },
+    { "far", "Far", "Keep at a distance." },
+}
+
+local function PickFormation(_, guid, name)
+    Tell(guid, "formation " .. name)
+    CloseDropDownMenus()
+end
+
+function FillFormations(level, guid)
+    for _, formation in ipairs(FORMATIONS) do Add(level, formation[2], formation[3], PickFormation, guid, formation[1]) end
 end
 
 function FillRoles(level, guid)

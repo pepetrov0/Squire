@@ -3,7 +3,7 @@ SQUIRE MENUS
 
 Every unit menu gets one "Squire >" entry, first below the name; everything is
 inside it: one flat list, one click each, no dialogs. The further submenus are
-Role and Specialization.
+Formation, Role and Specialization.
 
 
   A bot                        Me, as leader               [Name] = heading
@@ -13,9 +13,10 @@ Role and Specialization.
   | Hold Position            | |  and under Manage:)      |
   | Fall Back                | | Add <character>          |
   | Summon to Me             | | Dismiss <bot>        (d) |
-  | [Combat]                 | | Dismiss All          (e) |
+  | Formation >          (k) | | Dismiss All          (e) |
+  | [Combat]                 | +--------------------------+
   | Role >               (j) |
-  | Heal Me First        (a) | +--------------------------+
+  | Heal Me First        (a) |
   | [Recovery]               |  Enemy target      Friendly NPC
   | Rest and Rebuff          | +----------------+ +----------------------+
   | Release Spirit       (b) | | Attack         | | Run Errands      (h) |
@@ -42,6 +43,8 @@ Role and Specialization.
       (Bear)" and "Feral (Cat)"). Specs Squire does not know are left out
   (j) one bot only, by its talent tree: see ROLE. A tree with a single role
       has no Role entry
+  (k) Loose (the default), Near, Follow Leader, Queue, Line, Circle, Arrow,
+      Shield, Far
 
 Solo, my own menu has only the "Manage" section, without recommended settings. Target entries send every bot.
 An NPC entry shows only if the NPC has that service; with none, no Squire entry.
