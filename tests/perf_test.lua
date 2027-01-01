@@ -153,7 +153,7 @@ local function menus()
     env.title = { text = "Name" }
     -- { name, the unit whose submenu opens it, the entries to hover }
     local popups = {
-        { "category", "player", "Recovery" },
+        { "category", "player", "Death" },
         { "choices", "player", "Formation" },
         { "focus target", "player", "Focus Heal" },
         { "alt bot", "player", "Add Alt Bot" },

@@ -97,29 +97,31 @@ local CATEGORIES = {
             helps = { "Start keeping a distance from each other.", "Stop keeping apart.",
                 "Widen the gap between bots.", "Narrow the gap between bots." } } },
     { "Combat", flat = true,
-        attack, tankattack, pull, maxdps,
+        attack, tankattack, pull,
+        { "grind", "Hunt Nearby", "Look for nearby enemies and fight them." },
+        maxdps,
         { "focus", "Focus Heal", "Healers favour the group members picked here. Each pick adds one.", when = Healer,
             fill = function(...) FillFocus(...) end },
         { "range", "Range", "How far away to cast, heal, shoot or flee.", fill = function(...) FillRange(...) end },
         { "waitattack", "Wait Before Attacking", "Give the tank a head start.", ask = function(guid) AskWait(guid) end } },
-    { "Activities", flat = true,
-        { "grind", "Hunt Nearby", "Look for nearby enemies and fight them." },
-        talk, accept, home },
-    { "Items and Talents",
-        { "maintenance", "Maintenance", "Restock, repair and catch up on upkeep, if the server allows it." },
+    { "Quests", flat = true, talk, accept },
+    { "Character", flat = true,
         { "upgrade", "Equip Upgrades", "Equip better gear from the bags." },
-        sellgray, sellvendor, repair,
         { "specs", "Talent Spec", "Switch to one of the premade specs for its class.", when = Single,
             fill = function(...) FillSpecs(...) end } },
-    { "Recovery",
-        { "release", "Release Spirit", "Release after dying." },
-        { "revive", "Revive at Healer", "Revive at the spirit healer." },
+    { "Town",
+        { "maintenance", "Maintenance", "Restock, repair and catch up on upkeep, if the server allows it." },
+        sellgray, sellvendor, repair, home },
+    { "Rest and Buffs",
         { "eat", "Eat", "Eat to recover health." },
         { "drink", "Drink", "Drink to recover mana." },
+        { "rebuff", "Rebuff", "Cast buffs again." } },
+    { "Death",
+        { "release", "Release Spirit", "Release after dying." },
+        { "revive", "Revive at Healer", "Revive at the spirit healer." },
         { "wipe", "Die", "The bot kills itself, to reset a fight.", confirm = "always" } },
     { "Group",
         { "ready", "Ready Check", "Report whether you are ready." },
-        { "rebuff", "Rebuff", "Cast buffs again." },
         { "invite", "Invite Me", "The bot invites me to its group.",
             when = function(guid) return Single(guid) and not grouped end },
         { "leave", "Leave Group", "Leave the group.", confirm = true,
@@ -425,7 +427,7 @@ end
 function ShowSpecs(guid, names)
     guid = tonumber(guid)
     specNames[guid] = names
-    local list = DropDownList4 -- Squire, Items and Talents, then this
+    local list = DropDownList3 -- Squire, then this
     if waiting ~= guid or not (list and list:IsShown()) then return end
     local _, button = list:GetPoint()
     if button and button.func == Cascade and button.arg2 == guid then Cascade(button) end

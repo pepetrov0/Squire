@@ -91,9 +91,9 @@ env.server("bots end")
 assert(not env.events.events.CHAT_MSG_ADDON, "listens only for a reply")
 
 local CATEGORIES = "Movement,Follow Me,Hold Position,Fall Back,Run Away,Summon to Me,Formation,Spread Out,"
-    .. "Combat,Attack,Tank Attack,Pull,Max DPS,Focus Heal,Range,Wait Before Attacking...,"
-    .. "Activities,Hunt Nearby,Talk / Turn In Quests,Accept All Quests,Set Hearthstone Here,"
-    .. "More,Items and Talents,Recovery,Group"
+    .. "Combat,Attack,Tank Attack,Pull,Hunt Nearby,Max DPS,Focus Heal,Range,Wait Before Attacking...,"
+    .. "Quests,Talk / Turn In Quests,Accept All Quests,Character,Equip Upgrades,Talent Spec,"
+    .. "More,Town,Rest and Buffs,Death,Group"
 local function sent() return env.sent[#env.sent] end
 
 -- A bot: its categories, each a popup.
@@ -119,18 +119,17 @@ assert(open("party2") == "", "not a bot")
 
 open("party1")
 hover("Group")
-assert(texts() == "Ready Check,Rebuff,Leave Group,Reply Channel", texts())
+assert(texts() == "Ready Check,Leave Group,Reply Channel", texts())
 click("Leave Group")
 assert(sent() == "leave 2", "one bot leaves without asking")
 
 -- Mine, as leader: the whole group, asking before the drastic ones.
-assert(open("player") == CATEGORIES .. ",Bots,Add Alt Bot,Dismiss Bot")
-hover("Recovery")
+assert(open("player") == CATEGORIES:gsub("Talent Spec,", "") .. ",Bots,Add Alt Bot,Dismiss Bot")
+hover("Death")
 click("Die")
 assert(popup.which == "SQUIRE_CONFIRM" and popup.data == "wipe 0")
 open("player")
-hover("Items and Talents")
-assert(not texts():find("Talent Spec"), "specs differ by class")
+assert(not pcall(find, "Talent Spec"), "specs differ by class")
 
 -- Numbers are asked for.
 open("player")
@@ -146,12 +145,10 @@ assert(#env.sent == count, "out of range")
 
 -- Talent specs come from the server.
 open("party1")
-hover("Items and Talents")
 hover("Talent Spec")
 assert(sent() == "specs 2" and texts() == "Loading...")
 env.server("bots end") -- the reply to the request the menu made
 env.server("specs 2 11")
-hover("Items and Talents")
 hover("Talent Spec")
 env.server("spec 1 resto pve")
 env.server("specs end")

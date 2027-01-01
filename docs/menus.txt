@@ -25,18 +25,21 @@ inside it.
   | Attack                     |
   | Tank Attack          (a)   |
   | Pull                 (a)   |
+  | Hunt Nearby                |
   | Max DPS                    |
   | Focus Heal >         (b)   |
   | Range >                    |
   | Wait Before Attacking...   |
-  | [Activities]               |
-  | Hunt Nearby                |
+  | [Quests]                   |
   | Talk / Turn In Quests      |
   | Accept All Quests          |
-  | Set Hearthstone Here       |
+  | [Character]                |
+  | Equip Upgrades             |
+  | Talent Spec >        (c)   |
   | [More]                     |
-  | Items and Talents >        |
-  | Recovery >                 |
+  | Town >                     |
+  | Rest and Buffs >           |
+  | Death >                    |
   | Group >                    |
   | [Bots]                     |   (my own menu)
   |   Add Alt Bot >            |
@@ -46,6 +49,7 @@ inside it.
 
   (a) tanks only; for the group, if it has one
   (b) healers only; likewise
+  (c) one bot only: specs differ by class
 
   Solo: only the "Bots" section.
 
@@ -53,19 +57,24 @@ inside it.
 THE SUBMENUS  (menus 1 and 2)
 -----------------------------
 
-  Items and Talents         Recovery                    Group
-    Maintenance               Release Spirit              Ready Check
-    Equip Upgrades            Revive at Healer            Rebuff
-    Sell Junk                 Eat                         Invite Me        (1)
-    Sell Unneeded Items       Drink                       Leave Group      (2)
-    Repair                    Die              (3)        Give Me Leader   (4)
-    Talent Spec >    (5)                                  Reply Channel >
+  Town                      Rest and Buffs          Death
+    Maintenance               Eat                     Release Spirit
+    Sell Junk                 Drink                   Revive at Healer
+    Sell Unneeded Items       Rebuff                  Die          (1)
+    Repair
+    Set Hearthstone Here
 
-  (1) a bot that is not in my group
-  (2) asks first when it goes to every bot
-  (3) always asks first
+  Group
+    Ready Check
+    Invite Me        (2)
+    Leave Group      (3)
+    Give Me Leader   (4)
+    Reply Channel >
+
+  (1) always asks first
+  (2) a bot that is not in my group
+  (3) asks first when it goes to every bot
   (4) a bot in my group, when I am not the leader
-  (5) one bot only: specs differ by class
 
 
 3. A TARGET  (right-click the target frame)
