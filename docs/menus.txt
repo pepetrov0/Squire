@@ -3,9 +3,9 @@ SQUIRE MENUS
 
 Every unit menu gets one "Squire >" entry, first below the name; everything is
 inside it: one flat list, one click each. Unstuck, Use
-Recommended Settings, the dungeon's Off, Go and Skip and a specialization change ask for confirmation. The further submenus are
+Recommended Settings, the dungeon's Stop Clearing, Go to Boss, Skip Next Boss and a specialization change ask for confirmation. The further submenus are
 Formation, Role, Specialization,
-the class choices, Quests, Go and Pull Mode.
+the class choices, Quests, Go to Boss and Pull Mode.
 
 
   A bot                        Me, as leader               [Name] = heading
@@ -76,13 +76,13 @@ DUNGEON
 -------
 
 Needs mod-dungeon-clear on the server. In a dungeon or raid, the menu of the bot tank leading the
-clear has a [Dungeon] heading above [Manage]. While the clear is off it holds only "On". While on:
+clear has a [Dungeon] heading above [Manage]. While the clear is off it holds only "Start Clearing". While clearing:
 
-  Off          asks first
-  Pause, or Resume while paused
-  Go >         the bosses not yet dead, skipped ones marked; asks first
+  Stop Clearing    asks first
+  Pause Clearing, or Resume Clearing while paused
+  Go to Boss >  the bosses not yet dead, skipped ones marked; asks first
   Pull Mode >  Leeroy, Advanced, Dynamic
-  Skip         the next boss or event, asks first
+  Skip Next Boss  the next boss or event, asks first
 
 
 USE RECOMMENDED SETTINGS
