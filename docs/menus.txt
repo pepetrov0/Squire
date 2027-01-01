@@ -67,8 +67,9 @@ ROLE
 
 Changes combat strategies only, not talents or gear.
 
-  holy paladin, discipline and holy priest,
+  discipline and holy priest,
   restoration shaman and druid               Heal, Heal + DPS
+  holy paladin                               Heal, Heal + DPS, DPS + Heal
   retribution paladin                        DPS, DPS + Heal
   feral druid                                DPS, DPS + Heal (as a cat), Tank
   every other tree                           no Role entry

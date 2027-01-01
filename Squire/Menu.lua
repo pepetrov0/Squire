@@ -140,12 +140,13 @@ end
 -- The roles of a talent tree, by class and the tree's number. A tree with one role is left out.
 local ROLE_SETS = {
     DRUID = { [2] = "feral", [3] = "healer" },
-    PALADIN = { [1] = "healer", [3] = "retribution" },
+    PALADIN = { [1] = "holy", [3] = "retribution" },
     PRIEST = { [1] = "healer", [2] = "healer" },
     SHAMAN = { [3] = "healer" },
 }
 local ROLES = {
     healer = { "heal", "healdps" },
+    holy = { "heal", "healdps", "offheal" },
     retribution = { "dps", "offheal" },
     feral = { "dps", "offheal", "tank" },
 }
@@ -166,7 +167,12 @@ local function Strategy(guid, state, on, name) SquireSend("strat " .. guid .. " 
 
 local function PickRole(_, guid, role)
     local set, tank = RoleSet(guid), role == "tank"
-    if set == "healer" then
+    if set == "holy" and role == "offheal" then
+        -- Replaces holy, the two exclude each other.
+        Strategy(guid, 1, 0, "healer dps")
+        Strategy(guid, 1, 1, "offheal")
+    elseif set == "healer" or set == "holy" then
+        if set == "holy" then Strategy(guid, 1, 1, "holy") end
         Strategy(guid, 1, role == "healdps" and 1 or 0, "healer dps")
     elseif set == "retribution" then
         Strategy(guid, 1, 1, role == "offheal" and "offheal" or "ret")
