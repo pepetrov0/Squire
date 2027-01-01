@@ -1,6 +1,6 @@
 -- Bot actions in the unit menus, under one Squire entry: a bot's own menu acts on it, mine (as
--- leader) on the whole group, and a target's on every bot. One flat list, one click per entry, no
--- dialogs. The submenus inside it are Formation, Role, Specialization and
+-- leader) on the whole group, and a target's on every bot. One flat list, one click per entry, a
+-- confirmation only before what overwrites a bot's settings or talents. The submenus inside it are Formation, Role, Specialization and
 -- the class choices.
 -- They are filled and shown here, in the client's own dropdown lists, when the mouse enters their
 -- entry; 3.3.5 unit menus break on a third level of their own. Menus and rosters are rebuilt often, so buttons carry plain values and nothing is built
@@ -12,6 +12,7 @@
 --   npc            offered in a target's menu only if the NPC has this service for the bot
 --   also           { command, ... } sent after the first
 --   run(guid)      does something else than send the command
+--   confirm        asks this first, %s being the bot's name or "every bot"
 --   fill           fill(level, guid) adds the entries of its submenu
 
 local function InGroup() return GetNumRaidMembers() > 0 or GetNumPartyMembers() > 0 end
@@ -58,6 +59,11 @@ local class, className -- of the bot whose menu is open, such as "PALADIN", "Pal
 
 local function Tell(guid, command) SquireSend("cmd " .. guid .. " 0 " .. command) end
 
+StaticPopupDialogs.SQUIRE_CONFIRM = { text = "%s", button1 = YES, button2 = NO,
+    OnAccept = function(_, action) action() end, timeout = 0, whileDead = 1, hideOnEscape = 1 }
+
+local function Confirm(question, action) StaticPopup_Show("SQUIRE_CONFIRM", question, nil, action) end
+
 -- A strategy change ("co", "nc" or "de" and a list), which skips the module's queue. A bot keeps only
 -- one pending command of each name, so each list must hold every change to its state.
 local function Change(guid, command) SquireSend("cmd " .. guid .. " 1 " .. command) end
@@ -82,11 +88,21 @@ local function Role(bit)
 end
 local Commandable, Tank, Healer, Focused, Saving = Role(1), Role(4), Role(8), Role(16), Role(128)
 
--- A healer not saving mana; for the group, any one of them.
-local function Spends(guid)
-    local function Obeys(bot) return Healer(bot) and not Saving(bot) end
-    if guid ~= 0 then return Obeys(guid) end
-    return EachBot(Obeys)
+-- The roles of a talent tree, by class and the tree's number. A tree with one role is left out.
+local ROLE_SETS = {
+    DRUID = { [2] = "feral", [3] = "healer" },
+    PALADIN = { [1] = "holy", [3] = "retribution" },
+    PRIEST = { [1] = "healer", [2] = "healer" },
+    SHAMAN = { [3] = "healer" },
+}
+local function Tree(guid) return math.floor(Flags(guid) / 32) % 4 end
+
+-- Whether the unit is a bot with a healing talent tree, whatever it is doing now.
+local function HealSpec(unit)
+    local _, unitClass = UnitClass(unit)
+    local sets = ROLE_SETS[unitClass]
+    local set = sets and sets[Tree(Guid(unit))]
+    return set == "healer" or set == "holy"
 end
 
 -- A when(): the bot, or for the group any of them, passes the unit test.
@@ -100,6 +116,10 @@ local function AnyBot(test)
         return false
     end
 end
+
+-- Save mana goes by talent tree, so a healer spec keeps it while off-healing.
+local Spends = AnyBot(function(unit) return HealSpec(unit) and not Saving(Guid(unit)) end)
+local Saves = AnyBot(function(unit) return HealSpec(unit) and Saving(Guid(unit)) end)
 
 local services = {} -- [guid] = what my target offers that bot, see the protocol
 local pending = 0 -- replies still expected
@@ -145,13 +165,13 @@ local function FinishRecommend()
     SquireLog("applied the recommended settings.")
 end
 
--- The roles of a talent tree, by class and the tree's number. A tree with one role is left out.
-local ROLE_SETS = {
-    DRUID = { [2] = "feral", [3] = "healer" },
-    PALADIN = { [1] = "holy", [3] = "retribution" },
-    PRIEST = { [1] = "healer", [2] = "healer" },
-    SHAMAN = { [3] = "healer" },
-}
+-- "reset" drops what the bot is doing, the module's reset its saved settings.
+local function Unstuck(guid)
+    Tell(guid, "reset")
+    SquireSend("reset " .. guid)
+    Tell(guid, "summon")
+end
+
 local ROLES = {
     healer = { "heal", "healdps" },
     holy = { "heal", "healdps", "offheal" },
@@ -168,7 +188,7 @@ local LABELS = {
 
 local function RoleSet(guid)
     local sets = ROLE_SETS[class]
-    return sets and sets[math.floor(Flags(guid) / 32) % 4]
+    return sets and sets[Tree(guid)]
 end
 
 local function PickRole(_, guid, role)
@@ -195,11 +215,11 @@ local function PickRole(_, guid, role)
     CloseDropDownMenus()
 end
 
--- Marks the healers' roster entries, so the menu offers the way back before the next roster.
-local function Mark(guid, bit, on)
-    EachBot(function(bot)
+-- Marks the roster entries of those the test passes, so the menu offers the way back before the next roster.
+local function Mark(guid, bit, on, test)
+    EachBot(function(bot, unit)
         local flags = Flags(bot)
-        if (guid == 0 or guid == bot) and Has(flags, 8) and Has(flags, bit) ~= on then
+        if (guid == 0 or guid == bot) and test(bot, unit) and Has(flags, bit) ~= on then
             SetFlags(bot, flags + (on and bit or -bit))
         end
     end)
@@ -209,7 +229,7 @@ local function SaveMana(guid, on)
     local change = on and "+save mana" or "-save mana"
     Change(guid, "co " .. change)
     Change(guid, "nc " .. change)
-    Mark(guid, 128, on)
+    Mark(guid, 128, on, function(_, unit) return HealSpec(unit) end)
 end
 
 local follow = { "follow", "Follow Me", "Follow me again." }
@@ -280,6 +300,12 @@ local ACTIONS = {
     },
     CLASS_ACTIONS,
     { "Combat",
+        -- A group can get both.
+        { "save mana", "Save Mana", "Hold back costly heals when low on mana.",
+            when = Spends, run = function(guid) SaveMana(guid, true) end },
+        { "save mana off", "Stop Saving Mana", "Use any heal, however low on mana.",
+            when = Saves,
+            run = function(guid) SaveMana(guid, false) end },
         { "role", "Role", "Choose what it does in a fight.",
             when = function(guid) return guid ~= 0 and RoleSet(guid) ~= nil end,
             fill = function(...) FillRoles(...) end },
@@ -288,23 +314,19 @@ local ACTIONS = {
             when = function(guid) return Healer(guid) and not Focused(guid) end,
             run = function(guid)
                 Tell(guid, "focus heal +" .. UnitName("player"))
-                Mark(guid, 16, true)
+                Mark(guid, 16, true, Healer)
             end },
         { "focus heal clear", "Heal Everyone Equally", "Healers stop favouring anyone.",
             when = function(guid) return Healer(guid) and Focused(guid) end,
             run = function(guid)
                 Tell(guid, "focus heal clear")
-                Mark(guid, 16, false)
+                Mark(guid, 16, false, Healer)
             end },
-        -- A mixed group gets both.
-        { "save mana", "Save Mana", "Healers hold back costly heals when low on mana.",
-            when = Spends, run = function(guid) SaveMana(guid, true) end },
-        { "save mana off", "Stop Saving Mana", "Healers use any heal, however low on mana.",
-            when = function(guid) return Healer(guid) and Saving(guid) end,
-            run = function(guid) SaveMana(guid, false) end },
     },
     { "Recovery",
         { "rebuff", "Rest and Rebuff", "Cast buffs again, then eat and drink.", also = { "eat", "drink" } },
+        { "unstuck", "Unstuck", "Stop everything, delete saved settings, then teleport to me.", run = Unstuck,
+            confirm = "Unstuck %s? This deletes saved settings." },
         { "release", "Release Spirit", "Release after dying.",
             when = AnyBot(function(unit) return UnitIsDead(unit) and not UnitIsGhost(unit) end) },
         { "revive", "Revive at Healer", "Revive at the spirit healer.", when = AnyBot(function(unit) return UnitIsGhost(unit) end) },
@@ -317,7 +339,8 @@ local ACTIONS = {
     },
     { "Manage",
         { "reset botAI", "Use Recommended Settings",
-            "Delete saved settings, then set sensible strategies for each bot's role.", run = Recommend },
+            "Delete saved settings, then set sensible strategies for each bot's role.", run = Recommend,
+            confirm = "Use recommended settings for %s? This deletes saved settings." },
     },
 }
 
@@ -446,7 +469,7 @@ local function Skin(level)
     for i = 1, _G[name].numButtons do skins:HandleButtonHighlight(_G[name .. "Button" .. i .. "Highlight"]) end
 end
 
-local function Run(_, command, guid)
+local function Do(command, guid)
     if command.run then
         command.run(guid)
     else
@@ -454,6 +477,14 @@ local function Run(_, command, guid)
         if command.also then
             for _, also in ipairs(command.also) do Tell(guid, also) end
         end
+    end
+end
+
+local function Run(_, command, guid)
+    if command.confirm then
+        Confirm(format(command.confirm, guid == 0 and "every bot" or Name(guid)), function() Do(command, guid) end)
+    else
+        Do(command, guid)
     end
     CloseDropDownMenus()
 end
@@ -587,7 +618,8 @@ function FillChoices(level, guid, choice)
 end
 
 local function PickSpec(_, guid, name)
-    Tell(guid, "talents spec " .. name)
+    Confirm(format("Switch %s to %s (%s)? This replaces its talents.", Name(guid), SPECS[strsub(name, 1, -5)],
+        HEADINGS[strsub(name, -3)]), function() Tell(guid, "talents spec " .. name) end)
     CloseDropDownMenus()
 end
 

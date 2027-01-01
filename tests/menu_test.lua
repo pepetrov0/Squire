@@ -71,6 +71,12 @@ local function click(text)
     button.func(button, button.arg1, button.arg2)
 end
 
+local asked
+StaticPopup_Show = function(which, question, _, action) asked = { which, question, action } end
+local function accept()
+    StaticPopupDialogs[asked[1]].OnAccept(nil, asked[3])
+end
+
 local function sent() return env.sent[#env.sent] end
 local function since(count) return table.concat(env.sent, ";", count + 1) end
 local function roster(...)
@@ -88,8 +94,8 @@ roster("bot 2 15 Botty", "bot 4 0 Alt") -- tank and healer
 assert(not env.events.events.CHAT_MSG_ADDON, "listens only for a reply")
 
 -- A bot: one flat list, each entry explained.
-local ACTIONS = "Movement,Follow Me,Hold Position,Fall Back,Summon to Me,Formation,Combat,Heal Me First,Save Mana,"
-    .. "Recovery,Rest and Rebuff,Character,Equip Upgrades,Maintenance,Specialization,Manage,"
+local ACTIONS = "Movement,Follow Me,Hold Position,Fall Back,Summon to Me,Formation,Combat,Heal Me First,"
+    .. "Recovery,Rest and Rebuff,Unstuck,Character,Equip Upgrades,Maintenance,Specialization,Manage,"
     .. "Use Recommended Settings"
 assert(open("party1") == ACTIONS .. ",Dismiss Bot", texts())
 for i = 1, deepest().numButtons do
@@ -103,6 +109,13 @@ open("party1")
 local count = #env.sent
 click("Rest and Rebuff")
 assert(since(count) == "cmd 2 0 rebuff;cmd 2 0 eat;cmd 2 0 drink", since(count))
+
+open("party1")
+count = #env.sent
+click("Unstuck")
+assert(#env.sent == count and asked[2]:find("Botty"), "asks first")
+accept()
+assert(since(count) == "cmd 2 0 reset;reset 2;cmd 2 0 summon", since(count))
 
 open("party1")
 click("Equip Upgrades")
@@ -133,7 +146,10 @@ for i, name in ipairs({ "bear pve", "resto pve", "double aura blood pve", "frost
 end
 env.server("specs end")
 assert(texts() == "PvE,Feral (Bear),Restoration,PvP,Feral (Cat)", texts())
+count = #env.sent
 click("Restoration")
+assert(#env.sent == count and asked[2]:find("Restoration (PvE)", 1, true), asked[2])
+accept()
 assert(sent() == "cmd 2 0 talents spec resto pve", sent())
 
 -- The heal entry is one line, showing the way back once used.
@@ -148,19 +164,24 @@ roster("bot 2 31 Botty") -- the server says it favours someone
 open("party1")
 assert(find("Heal Everyone Equally"))
 
--- Save mana: one line, showing the way back once used.
+-- Save mana goes by talent tree: a holy paladin off-healing (no healer flag) has it, protection does not.
+UnitClass = function() return "Paladin", "PALADIN" end
+roster("bot 2 " .. 3 + 64 .. " Botty")
 open("party1")
-count = #env.sent
-click("Save Mana")
-assert(since(count):find("^cmd 2 1 co %+save mana;cmd 2 1 nc %+save mana"), since(count))
-open("party1")
-assert(not pcall(find, "Save Mana"))
-count = #env.sent
-click("Stop Saving Mana")
-assert(since(count):find("^cmd 2 1 co %-save mana;cmd 2 1 nc %-save mana"), since(count))
-roster("bot 2 " .. 15 + 32 + 128 .. " Botty") -- the server says it saves
-open("party1")
-assert(find("Stop Saving Mana"))
+assert(not pcall(find, "Save Mana"), "protection")
+roster("bot 2 " .. 3 + 32 .. " Botty")
+for _, unit in ipairs({ "player", "party1" }) do
+    open(unit)
+    count = #env.sent
+    click("Save Mana")
+    assert(since(count):find("co %+save mana;cmd %d 1 nc %+save mana"), since(count))
+    open(unit)
+    assert(not pcall(find, "Save Mana"), "marked before the next roster")
+    count = #env.sent
+    click("Stop Saving Mana")
+    assert(since(count):find("co %-save mana;cmd %d 1 nc %-save mana"), since(count))
+end
+UnitClass = function() end
 roster("bot 2 15 Botty", "bot 4 0 Alt")
 
 -- Recommended settings: reset, then the defaults for the role the bot has after it.
@@ -168,6 +189,8 @@ roster("bot 2 15 Botty", "bot 4 0 Alt")
 open("party1")
 count = #env.sent
 click("Use Recommended Settings")
+assert(#env.sent == count, "asks first")
+accept()
 assert(since(count) == "reset 2;bots", since(count))
 roster("bot 2 11 Botty") -- a healer once reset
 local applied = since(count + 2)
