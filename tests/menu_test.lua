@@ -94,7 +94,7 @@ roster("bot 2 15 Botty", "bot 4 0 Alt") -- tank and healer
 assert(not env.events.events.CHAT_MSG_ADDON, "listens only for a reply")
 
 -- A bot: one flat list, each entry explained.
-local ACTIONS = "Movement,Follow Me,Hold Position,Fall Back,Summon to Me,Formation,Combat,Heal Me First,"
+local ACTIONS = "Movement,Follow Me,Hold Position,Fall Back,Summon to Me,Formation,Combat,Heal Only,"
     .. "Recovery,Rest and Rebuff,Unstuck,Character,Equip Upgrades,Maintenance,Specialization,Manage,"
     .. "Use Recommended Settings"
 assert(open("party1") == ACTIONS .. ",Dismiss Bot", texts())
@@ -152,17 +152,63 @@ assert(#env.sent == count and asked[2]:find("Restoration (PvE)", 1, true), asked
 accept()
 assert(sent() == "cmd 2 0 talents spec resto pve", sent())
 
--- The heal entry is one line, showing the way back once used.
+local function heal(entry, who)
+    local button = find(entry or "Heal Only")
+    button.enter(button)
+    click(who or "All Healers")
+end
+
+-- Heal Only sends every healer to one member, then gives way to Heal Everyone Equally.
+local EQUAL = ACTIONS:gsub("Heal Only", "Heal Everyone Equally") .. ",Dismiss Bot"
 open("party1")
-click("Heal Me First")
-assert(sent() == "cmd 2 0 focus heal +Me")
-assert(open("party1") == ACTIONS:gsub("Heal Me First", "Heal Everyone Equally") .. ",Dismiss Bot", texts())
+heal()
+assert(sent() == "cmd 2 0 focus heal +Botty", sent())
+assert(open("party1") == EQUAL, texts())
 click("Heal Everyone Equally")
 assert(sent() == "cmd 2 0 focus heal clear")
 assert(open("party1") == ACTIONS .. ",Dismiss Bot", texts())
-roster("bot 2 31 Botty") -- the server says it favours someone
+roster("bot 2 31 Botty", "focus 2 1") -- the server says it heals me
 open("party1")
+assert(find("Heal Only") and find("Heal Everyone Equally"), "someone else is the target")
+open("player")
+assert(not pcall(find, "Heal Me Only"), "already the target")
 assert(find("Heal Everyone Equally"))
+open("party1")
+local before = #env.sent
+heal()
+assert(since(before) == "cmd 2 0 focus heal clear;cmd 2 0 focus heal +Botty", since(before))
+roster("bot 2 31 Botty", "focus 2 2", "focus 2 1") -- several targets: none is the only one
+open("party1")
+assert(find("Heal Only"))
+-- One healer by name; the others are left alone.
+UnitClass = function() end
+party = 2
+roster("bot 2 11 Botty", "bot 3 11 Mender")
+open("party1")
+local entry = find("Heal Only")
+entry.enter(entry)
+assert(texts() == "All Healers,Botty,Mender", texts())
+before = #env.sent
+click("Mender")
+assert(since(before) == "cmd 3 0 focus heal +Botty", since(before))
+open("party1")
+entry = find("Heal Only")
+entry.enter(entry)
+assert(texts() == "All Healers,Botty", texts())
+party = 1
+-- A player in the group who is not a bot.
+party = 2
+roster("bot 2 15 Botty")
+assert(open("party2") == "Combat,Heal Only", texts())
+heal()
+assert(sent() == "cmd 2 0 focus heal +Me", sent())
+assert(open("party2") == "Combat,Heal Everyone Equally", texts())
+click("Heal Everyone Equally")
+assert(sent() == "cmd 2 0 focus heal clear")
+roster("bot 2 3 Botty")
+assert(open("party2") == "", "no healer")
+party = 1
+roster("bot 2 15 Botty")
 
 -- Save mana goes by talent tree: a holy paladin off-healing (no healer flag) has it, protection does not.
 UnitClass = function() return "Paladin", "PALADIN" end
@@ -231,7 +277,7 @@ assert(roles("DRUID", 2, 7) == "DPS,DPS + Heal,Tank", texts())
 local picked = strats("DPS")
 assert(picked == "cmd 2 1 co -offheal,+cat,-pull back,-tank face,+dps assist;cmd 2 1 nc +dps assist", picked)
 open("party1")
-assert(not pcall(find, "Heal Me First"))
+assert(not pcall(find, "Heal Only"))
 roster("bot 2 15 Botty", "bot 4 0 Alt")
 -- Class choices: under the class's name, above Combat, each a submenu.
 local function choose(class, entry, pick)
@@ -252,7 +298,7 @@ UnitClass = function() end
 roster("bot 2 15 Botty", "bot 4 0 Alt")
 
 -- Mine, as leader: the group, then who to add or dismiss.
-assert(open("player") == ACTIONS:gsub("Specialization,", "") .. ",Add Alt,Dismiss All", texts())
+assert(open("player") == ACTIONS:gsub("Specialization,", ""):gsub("Heal Only", "Heal Me Only") .. ",Add Alt,Dismiss All", texts())
 click("Add Alt")
 assert(sent() == "add 4")
 open("player")
@@ -317,7 +363,7 @@ npc()
 
 -- Healer entries show only for healers.
 open("party1")
-assert(not pcall(find, "Heal Me First"))
+assert(not pcall(find, "Heal Only"))
 assert(not pcall(find, "Combat"), "no empty heading")
 assert(find("Dismiss Bot"))
 CloseDropDownMenus()

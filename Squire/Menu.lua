@@ -24,6 +24,8 @@ end
 
 -- [guid] = its "bot" message. Two tables are reused in turn, so a roster allocates next to nothing.
 local bots, spare, incoming = {}, {}, nil
+-- [healer guid] = the guid of the only one it heals, 0 for several. Swapped like the roster.
+local focus, focusSpare, focusIncoming = {}, {}, nil
 
 -- Flags: 1 may command, 2 added by me, 4 tank, 8 healer, 16 favours someone when healing, 32 times the
 -- talent tree (1 to 3), 128 saves mana, 0 my offline character (or not in the roster).
@@ -54,7 +56,7 @@ local function Guid(unit)
     return value
 end
 
-local FillFormations, FillSpecs, FillRoles, FillChoices -- defined below
+local FillFormations, FillSpecs, FillRoles, FillChoices, FillHealers -- defined below
 local class, className -- of the bot whose menu is open, such as "PALADIN", "Paladin"
 
 local function Tell(guid, command) SquireSend("cmd " .. guid .. " 0 " .. command) end
@@ -86,7 +88,7 @@ local function Role(bit)
         return EachBot(Obeys)
     end
 end
-local Commandable, Tank, Healer, Focused, Saving = Role(1), Role(4), Role(8), Role(16), Role(128)
+local Commandable, Tank, Saving = Role(1), Role(4), Role(128)
 
 -- The roles of a talent tree, by class and the tree's number. A tree with one role is left out.
 local ROLE_SETS = {
@@ -232,6 +234,56 @@ local function SaveMana(guid, on)
     Mark(guid, 128, on, function(_, unit) return HealSpec(unit) end)
 end
 
+-- The unit id of the group member with that guid, 0 being me.
+local function Member(guid)
+    if guid == 0 then return "player" end
+    local units, count = Members()
+    for i = 1, count do
+        if Guid(units[i]) == guid then return units[i] end
+    end
+end
+
+-- Whether some healer does not yet heal only that member.
+local function Unfocused(guid)
+    local unit = Member(guid)
+    if not unit then return false end
+    local target = Guid(unit)
+    return EachBot(function(bot) return Has(Flags(bot), 8) and focus[bot] ~= target end)
+end
+
+-- The healer, or for 0 every healer, drops whoever it healed for this one.
+local function HealOnly(guid, healer)
+    local unit = Member(guid)
+    if not unit then return end
+    local target = Guid(unit)
+    EachBot(function(bot)
+        local flags = Flags(bot)
+        if healer ~= 0 and healer ~= bot or not Has(flags, 8) or focus[bot] == target then return end
+        if Has(flags, 16) then Tell(bot, "focus heal clear") else SetFlags(bot, flags + 16) end
+        Tell(bot, "focus heal +" .. UnitName(unit))
+        focus[bot] = target
+    end)
+end
+
+local function Focuses(bot) return Has(Flags(bot), 8) and Has(Flags(bot), 16) end
+
+local function HealEqually()
+    EachBot(function(bot)
+        if not Focuses(bot) then return end
+        Tell(bot, "focus heal clear")
+        SetFlags(bot, Flags(bot) - 16)
+        focus[bot] = nil
+    end)
+end
+
+local function FillHeal(...) FillHealers(...) end
+local healMe = { "focus heal", "Heal Me Only", "Choose who heals only me.",
+    when = function(guid) return guid == 0 and Unfocused(guid) end, fill = FillHeal }
+local healOnly = { "focus heal", "Heal Only", "Choose who heals only this one.",
+    when = function(guid) return guid ~= 0 and Unfocused(guid) end, fill = FillHeal }
+local healEqually = { "focus heal clear", "Heal Everyone Equally", "Healers stop favouring anyone.",
+    when = function(guid) return Member(guid) and EachBot(Focuses) end, run = HealEqually }
+
 local follow = { "follow", "Follow Me", "Follow me again." }
 local attack = { "attack", "Attack", "Attack my target." }
 local tankattack = { "tank attack", "Tank Attack", "Tanks engage.", when = Tank }
@@ -306,22 +358,12 @@ local ACTIONS = {
         { "save mana off", "Stop Saving Mana", "Use any heal, however low on mana.",
             when = Saves,
             run = function(guid) SaveMana(guid, false) end },
+        healMe,
+        healOnly,
+        healEqually,
         { "role", "Role", "Choose what it does in a fight.",
             when = function(guid) return guid ~= 0 and RoleSet(guid) ~= nil end,
             fill = function(...) FillRoles(...) end },
-        -- One line: only one of these two applies.
-        { "focus heal", "Heal Me First", "Healers look after me before others.",
-            when = function(guid) return Healer(guid) and not Focused(guid) end,
-            run = function(guid)
-                Tell(guid, "focus heal +" .. UnitName("player"))
-                Mark(guid, 16, true, Healer)
-            end },
-        { "focus heal clear", "Heal Everyone Equally", "Healers stop favouring anyone.",
-            when = function(guid) return Healer(guid) and Focused(guid) end,
-            run = function(guid)
-                Tell(guid, "focus heal clear")
-                Mark(guid, 16, false, Healer)
-            end },
     },
     { "Recovery",
         { "rebuff", "Rest and Rebuff", "Cast buffs again, then eat and drink.", also = { "eat", "drink" } },
@@ -408,13 +450,14 @@ events:SetScript("OnEvent", function(_, event, prefix, message, _, sender)
     elseif prefix ~= "SQUIRE" or sender ~= UnitName("player") then
         return
     elseif message == "bots" then
-        incoming = wipe(spare)
+        incoming, focusIncoming = wipe(spare), wipe(focusSpare)
     elseif message == "npc" then
         wipe(services)
     elseif message == "bots end" or message == "npc end" or message == "specs end" then
         if message == "bots end" and incoming then
             local had = Commandable(0)
             bots, spare, incoming = incoming, bots, nil
+            focus, focusSpare = focusIncoming, focus
             if not had then AskServices() end -- a target picked before I had bots
             if applying then FinishRecommend() end
         elseif message == "specs end" and specs then
@@ -436,6 +479,9 @@ events:SetScript("OnEvent", function(_, event, prefix, message, _, sender)
         if guid then services[tonumber(guid)] = tonumber(offered) end
     elseif incoming and strfind(message, "^bot %d+ %d+ ") then
         incoming[SquireNumber(message, 5)] = message
+    elseif incoming and strfind(message, "^focus %d+ %d+$") then
+        local healer, i = SquireNumber(message, 7)
+        focusIncoming[healer] = focusIncoming[healer] and 0 or SquireNumber(message, i)
     end
 end)
 
@@ -605,6 +651,22 @@ function FillRoles(level, guid)
     for _, role in ipairs(ROLES[RoleSet(guid)]) do Add(level, LABELS[role][1], LABELS[role][2], PickRole, guid, role) end
 end
 
+local function PickHealer(_, guid, healer)
+    HealOnly(guid, healer)
+    CloseDropDownMenus()
+end
+
+-- All of them, or one that does not yet heal only that member.
+function FillHealers(level, guid)
+    local unit = Member(guid)
+    if not unit then return end
+    local target = Guid(unit)
+    Add(level, "All Healers", nil, PickHealer, guid, 0)
+    EachBot(function(bot)
+        if Has(Flags(bot), 8) and focus[bot] ~= target then Add(level, Name(bot), nil, PickHealer, guid, bot) end
+    end)
+end
+
 local function PickChoice(choice, guid, name)
     for _, state in ipairs(choice[4]) do Change(guid, state .. " +" .. name) end
     CloseDropDownMenus()
@@ -761,6 +823,18 @@ local function Offer(unit, fill)
             className, class = UnitClass(unit)
             if Has(flags, 1) then AddActions(guid) end
             if Has(flags, 2) then Add(2, "Dismiss Bot", ROSTER.remove[2], OnRoster, "remove", guid) end
+        end
+        return true
+    end
+
+    -- A player in my group who is not a bot can be healed first too.
+    if guid and Member(guid) then
+        local first, equally = Unfocused(guid), healEqually.when(guid)
+        if not (first or equally) then return end
+        if fill then
+            Add(2, "Combat")
+            if first then AddSubmenu(2, healOnly[2], healOnly[3], healOnly.fill, guid) end
+            if equally then Add(2, healEqually[2], healEqually[3], Run, healEqually, guid) end
         end
         return true
     end

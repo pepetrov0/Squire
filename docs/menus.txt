@@ -20,8 +20,9 @@ and the class choices.
   | <choice> >               |
   | [Combat]                 |
   | Save Mana            (m) |
+  | Heal Only >          (a) |
+  | Heal Everyone Equally(o) |
   | Role >               (j) |
-  | Heal Me First        (a) |
   | [Recovery]               |  Enemy target      Friendly NPC
   | Rest and Rebuff          | +----------------+ +----------------------+
   | Release Spirit       (b) | | Attack         | | Run Errands      (h) |
@@ -36,8 +37,11 @@ and the class choices.
   | Dismiss Bot          (f) |
   +--------------------------+
 
-  (a) healers only; for the group, if it has one. Reads "Heal Everyone Equally"
-      while a healer has focus heal targets
+  (a) if the group has a healer bot not yet healing only this one: All
+      Healers, or one of those by name, who then heals only them. On my menu
+      it reads "Heal Me Only"
+  (o) while a healer has focus heal targets. Players in the group who are not
+      bots get (a) and (o) too, alone under [Combat]
   (b) the bot, or one of the group, is dead; (c) or is a ghost
   (d) solo only; (e) in a group only
   (f) only for bots I added

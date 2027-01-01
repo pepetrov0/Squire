@@ -19,6 +19,7 @@
 #include "StringFormat.h"
 #include "TradeData.h"
 #include "WorldSession.h"
+#include <list>
 #include <map>
 #include <sstream>
 #include <vector>
@@ -26,7 +27,7 @@
 namespace
 {
 std::string const PREFIX = "SQUIRE\t";
-uint32 const VERSION = 1007; // of the protocol; the addon refuses any other, so bump both together
+uint32 const VERSION = 1008; // of the protocol; the addon refuses any other, so bump both together
 
 void Send(Player* player, std::string const& message)
 {
@@ -228,6 +229,12 @@ void SendBots(Player* player, QueryResult characters)
     Send(player, "bots");
     for (auto const& [guid, bot] : bots)
         Send(player, Acore::StringFormat("bot {} {} {}", guid.GetCounter(), bot.first, bot.second));
+    for (PlayerbotAI* botAI : GroupBots(player))
+        if (botAI->HasStrategy("focus heal targets", BOT_STATE_COMBAT))
+            for (ObjectGuid const& target :
+                botAI->GetAiObjectContext()->GetValue<std::list<ObjectGuid>>("focus heal targets")->Get())
+                Send(player, Acore::StringFormat("focus {} {}", botAI->GetBot()->GetGUID().GetCounter(),
+                    target.GetCounter()));
     Send(player, "bots end");
 }
 
