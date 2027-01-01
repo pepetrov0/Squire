@@ -348,7 +348,7 @@ npc(31)
 assert(open("target") == "Run Errands,Set Hearthstone Here", texts())
 count = #env.sent
 click("Run Errands")
-assert(since(count) == "cmd 2 0 talk;cmd 2 0 accept *;cmd 2 0 equip upgrade;cmd 2 0 s gray;cmd 2 0 repair", since(count))
+assert(since(count) == "cmd 2 0 talk;cmd 2 0 accept *;cmd 2 0 equip upgrade;cmd 2 0 s vendor;cmd 2 0 repair", since(count))
 open("target")
 click("Set Hearthstone Here")
 assert(sent() == "cmd 2 0 home")

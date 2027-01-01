@@ -291,7 +291,7 @@ local pull = { "pull", "Pull", "The tank pulls my target.", when = Tank }
 local talk = { "talk", "Talk / Turn In Quests", "Talk to my target and turn in finished quests.", npc = 1 }
 local accept = { "accept *", "Accept All Quests", "Accept every quest offered by those nearby.", npc = 2 }
 local home = { "home", "Set Hearthstone Here", "Make a nearby innkeeper's inn your home.", npc = 16 }
-local sellgray = { "s gray", "Sell Junk", "Sell grey items to a nearby vendor.", npc = 4 }
+local selljunk = { "s vendor", "Sell Junk", "Sell unneeded items to a nearby vendor.", npc = 4 }
 local repair = { "repair", "Repair", "Repair at a nearby vendor.", npc = 8 }
 
 -- What only one class can be told: { class, label, help, states, { name, label }, ... }. The names are
@@ -390,8 +390,8 @@ local ACTIONS = {
 
 -- What a target's menu offers.
 local ENEMY = { attack, tankattack, pull }
-local ERRANDS = { talk, accept, sellgray, repair }
-local FRIEND = { talk, accept, sellgray, repair, home }
+local ERRANDS = { talk, accept, selljunk, repair }
+local FRIEND = { talk, accept, selljunk, repair, home }
 
 -- [verb] = { label, help }
 local ROSTER = {
@@ -787,8 +787,8 @@ local function RunErrands()
         local quests = Serves(talk, bot) or Serves(accept, bot)
         if Serves(talk, bot) then Tell(bot, talk[1]) end
         if Serves(accept, bot) then Tell(bot, accept[1]) end
-        if quests or Serves(sellgray, bot) or Serves(repair, bot) then Tell(bot, "equip upgrade") end
-        if Serves(sellgray, bot) then Tell(bot, sellgray[1]) end
+        if quests or Serves(selljunk, bot) or Serves(repair, bot) then Tell(bot, "equip upgrade") end
+        if Serves(selljunk, bot) then Tell(bot, selljunk[1]) end
         if Serves(repair, bot) then Tell(bot, repair[1]) end
     end)
     CloseDropDownMenus()
