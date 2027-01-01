@@ -27,7 +27,7 @@
 namespace
 {
 std::string const PREFIX = "SQUIRE\t";
-uint32 const VERSION = 1008; // of the protocol; the addon refuses any other, so bump both together
+uint32 const VERSION = 1009; // of the protocol; the addon refuses any other, so bump both together
 
 void Send(Player* player, std::string const& message)
 {
@@ -297,6 +297,19 @@ void SendSpecs(Player* player, uint32 guid)
     Send(player, "specs end");
 }
 
+// The bot's quest log. A bot that cannot be commanded has none to show.
+void SendQuests(Player* player, uint32 guid)
+{
+    Player* bot = ObjectAccessor::FindPlayerByLowGUID(guid);
+    Send(player, Acore::StringFormat("quests {}", guid));
+    if (CommandableAI(player, bot))
+        for (uint8 slot = 0; slot < MAX_QUEST_LOG_SIZE; ++slot)
+            if (Quest const* quest = sObjectMgr->GetQuestTemplate(bot->GetQuestSlotQuestId(slot)))
+                Send(player, Acore::StringFormat("quest {} {} {}", quest->GetQuestId(),
+                    quest->HasFlag(QUEST_FLAGS_SHARABLE) ? 1 : 0, quest->GetTitle()));
+    Send(player, "quests end");
+}
+
 // What "reset botAI" does, but at once and without a reply in chat.
 void Reset(Player* player, uint32 guid)
 {
@@ -370,6 +383,14 @@ void Handle(Player* player, std::string const& request)
         uint32 guid = 0;
         if (in >> guid)
             SendSpecs(player, guid);
+        return;
+    }
+
+    if (verb == "quests")
+    {
+        uint32 guid = 0;
+        if (in >> guid)
+            SendQuests(player, guid);
         return;
     }
 

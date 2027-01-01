@@ -95,7 +95,7 @@ assert(not env.events.events.CHAT_MSG_ADDON, "listens only for a reply")
 
 -- A bot: one flat list, each entry explained.
 local ACTIONS = "Movement,Follow Me,Hold Position,Fall Back,Summon to Me,Formation,Combat,Heal Only,"
-    .. "Recovery,Rest and Rebuff,Unstuck,Character,Equip Upgrades,Maintenance,Specialization,Manage,"
+    .. "Recovery,Rest and Rebuff,Unstuck,Character,Quests,Equip Upgrades,Maintenance,Specialization,Manage,"
     .. "Use Recommended Settings"
 assert(open("party1") == ACTIONS .. ",Dismiss Bot", texts())
 for i = 1, deepest().numButtons do
@@ -151,6 +151,12 @@ click("Restoration")
 assert(#env.sent == count and asked[2]:find("Restoration (PvE)", 1, true), asked[2])
 accept()
 assert(sent() == "cmd 2 0 talents spec resto pve", sent())
+
+local function hover(text)
+    local button = find(text)
+    button.enter(button)
+    return texts()
+end
 
 local function heal(entry, who)
     local button = find(entry or "Heal Only")
@@ -298,7 +304,7 @@ UnitClass = function() end
 roster("bot 2 15 Botty", "bot 4 0 Alt")
 
 -- Mine, as leader: the group, then who to add or dismiss.
-assert(open("player") == ACTIONS:gsub("Specialization,", ""):gsub("Heal Only", "Heal Me Only") .. ",Add Alt,Dismiss All", texts())
+assert(open("player") == ACTIONS:gsub("Quests,", ""):gsub("Specialization,", ""):gsub("Heal Only", "Heal Me Only") .. ",Add Alt,Dismiss All", texts())
 click("Add Alt")
 assert(sent() == "add 4")
 open("player")
@@ -408,4 +414,50 @@ roster("bot 11259375 3 Hexa")
 open("party2")
 click("Hold Position")
 assert(sent() == "cmd 11259375 0 stay", sent())
+-- A bot's quests, from the server, each with its own submenu.
+CloseDropDownMenus()
+units.party1 = 2
+roster("bot 2 3 Botty")
+open("party1")
+assert(hover("Quests") == "Loading...")
+assert(sent() == "quests 2", sent())
+env.server("bots end") -- the reply to the request the menu made
+env.server("quests 2")
+env.server("quest 7 1 Kobold Camp Cleanup")
+env.server("quest 9 0 The Fargodeep Mine")
+env.server("quests end")
+assert(texts() == "Kobold Camp Cleanup,The Fargodeep Mine", texts())
+assert(hover("The Fargodeep Mine") == "Abandon", texts())
+assert(hover("Kobold Camp Cleanup") == "Abandon,Share", texts())
+click("Share")
+assert(sent() == "cmd 2 0 share 7", sent())
+open("party1")
+hover("Quests")
+env.server("quests 2")
+env.server("quest 7 1 Kobold Camp Cleanup")
+env.server("quests end")
+hover("Kobold Camp Cleanup")
+local count = #env.sent
+click("Abandon")
+assert(#env.sent == count and asked[2]:find("Kobold", 1, true), "asks first")
+accept()
+assert(sent() == "cmd 2 0 drop 7", sent())
+
+-- Abandoning my own quest offers it to the bots on it, and only those.
+local on = true
+GetQuestLogSelection = function() return 1 end
+GetQuestLink = function() return "|cffffff00|Hquest:7:5|h[Kobold Camp Cleanup]|h|r" end
+GetAbandonQuestName = function() return "Kobold Camp Cleanup" end
+IsUnitOnQuest = function(_, unit) return on and unit == "party1" end
+asked, count = nil, #env.sent
+env.hooks.SetAbandonQuest()
+assert(not asked, "not before I confirm")
+env.hooks.AbandonQuest()
+assert(asked[2]:find("Kobold", 1, true) and #env.sent == count)
+accept()
+assert(since(count) == "cmd 2 0 drop 7", since(count))
+asked, on = nil, false
+env.hooks.SetAbandonQuest()
+env.hooks.AbandonQuest()
+assert(not asked, "no bot is on it")
 print("ok")

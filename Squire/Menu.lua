@@ -1,7 +1,7 @@
 -- Bot actions in the unit menus, under one Squire entry: a bot's own menu acts on it, mine (as
 -- leader) on the whole group, and a target's on every bot. One flat list, one click per entry, a
 -- confirmation only before what overwrites a bot's settings or talents. The submenus inside it are Formation, Role, Specialization and
--- the class choices.
+-- the class choices, and Quests.
 -- They are filled and shown here, in the client's own dropdown lists, when the mouse enters their
 -- entry; 3.3.5 unit menus break on a third level of their own. Menus and rosters are rebuilt often, so buttons carry plain values and nothing is built
 -- per button.
@@ -56,7 +56,7 @@ local function Guid(unit)
     return value
 end
 
-local FillFormations, FillSpecs, FillRoles, FillChoices, FillHealers -- defined below
+local FillFormations, FillSpecs, FillRoles, FillChoices, FillHealers, FillQuests -- defined below
 local class, className -- of the bot whose menu is open, such as "PALADIN", "Paladin"
 
 local function Tell(guid, command) SquireSend("cmd " .. guid .. " 0 " .. command) end
@@ -374,6 +374,8 @@ local ACTIONS = {
         { "revive", "Revive at Healer", "Revive at the spirit healer.", when = AnyBot(function(unit) return UnitIsGhost(unit) end) },
     },
     { "Character",
+        { "quests", "Quests", "Abandon or share its quests.",
+            when = function(guid) return guid ~= 0 end, fill = function(...) FillQuests(...) end },
         { "equip upgrade", "Equip Upgrades", "Equip better gear from the bags." },
         { "maintenance", "Maintenance", "Restock, repair and catch up on upkeep, if the server allows it." },
         { "specs", "Specialization", "Switch to one of the premade specs for its class.",
@@ -416,9 +418,11 @@ local SPECS = { affli = "Affliction", arcane = "Arcane", arms = "Arms", as = "As
 local MODES = { "pve", "pvp" }
 local HEADINGS = { pve = "PvE", pvp = "PvP" }
 
-local ShowSpecs -- defined below
+local Refill -- defined below
 local specNames = {} -- [guid] = { pve = { playerbots name, ... }, pvp = ... }, until the next unit menu
 local specs -- the reply being received: { guid, names }
+local questLists = {} -- [guid] = { { id, shareable, title }, ... }, until the next unit menu
+local quests -- the reply being received: { guid, list }
 
 -- Roster events come in bursts and each request queries the database, so wait a second.
 local delay = CreateFrame("Frame")
@@ -453,7 +457,7 @@ events:SetScript("OnEvent", function(_, event, prefix, message, _, sender)
         incoming, focusIncoming = wipe(spare), wipe(focusSpare)
     elseif message == "npc" then
         wipe(services)
-    elseif message == "bots end" or message == "npc end" or message == "specs end" then
+    elseif message == "bots end" or message == "npc end" or message == "specs end" or message == "quests end" then
         if message == "bots end" and incoming then
             local had = Commandable(0)
             bots, spare, incoming = incoming, bots, nil
@@ -461,8 +465,13 @@ events:SetScript("OnEvent", function(_, event, prefix, message, _, sender)
             if not had then AskServices() end -- a target picked before I had bots
             if applying then FinishRecommend() end
         elseif message == "specs end" and specs then
-            ShowSpecs(specs[1], specs[2])
+            specNames[specs[1]] = specs[2]
+            Refill(specs[1])
             specs = nil
+        elseif message == "quests end" and quests then
+            questLists[quests[1]] = quests[2]
+            Refill(quests[1])
+            quests = nil
         end
         pending = pending - 1
         if pending <= 0 then
@@ -474,6 +483,11 @@ events:SetScript("OnEvent", function(_, event, prefix, message, _, sender)
     elseif specs and strmatch(message, "^spec ") then
         local name, spec, mode = strmatch(message, "^spec %d+ ((.-) (pv[ep]))$")
         if SPECS[spec] then specs[2][mode][#specs[2][mode] + 1] = name end
+    elseif strmatch(message, "^quests %d+$") then
+        quests = { tonumber(strmatch(message, "%d+")), {} }
+    elseif quests and strmatch(message, "^quest ") then
+        local id, shareable, title = strmatch(message, "^quest (%d+) ([01]) (.+)$")
+        if id then quests[2][#quests[2] + 1] = { tonumber(id), shareable == "1", title } end
     elseif strmatch(message, "^npc ") then
         local guid, offered = strmatch(message, "^npc (%d+) (%d+)$")
         if guid then services[tonumber(guid)] = tonumber(offered) end
@@ -560,9 +574,10 @@ local function Buttons(level)
     local buttons = listButtons[level]
     if not buttons then
         buttons = {}
-        for i = 1, UIDROPDOWNMENU_MAXBUTTONS do buttons[i] = _G["DropDownList" .. level .. "Button" .. i] end
         listButtons[level] = buttons
     end
+    -- The client makes more as longer lists need them.
+    for i = #buttons + 1, UIDROPDOWNMENU_MAXBUTTONS do buttons[i] = _G["DropDownList" .. level .. "Button" .. i] end
     return buttons
 end
 
@@ -687,6 +702,32 @@ end
 
 local waiting -- the guid whose submenu says "Loading..."
 
+local function DropQuest(guid, id, title)
+    Confirm(format("Have %s abandon %s?", Name(guid), title), function() Tell(guid, "drop " .. id) end)
+end
+
+local function PickQuest(_, pick, verb)
+    local guid, id, title = pick[1], pick[2][1], pick[2][3]
+    if verb == "drop" then DropQuest(guid, id, title) else Tell(guid, "share " .. id) end
+    CloseDropDownMenus()
+end
+
+local function FillQuest(level, pick)
+    Add(level, "Abandon", "Remove it from the bot's quest log.", PickQuest, pick, "drop")
+    if pick[2][2] then Add(level, "Share", "The bot shares it with the group.", PickQuest, pick, "share") end
+end
+
+function FillQuests(level, guid)
+    local list = questLists[guid]
+    if not list then
+        waiting = guid
+        Add(level, "Loading...")
+        Request("quests " .. guid)
+        return
+    end
+    for _, quest in ipairs(list) do AddSubmenu(level, quest[3], nil, FillQuest, { guid, quest }) end
+end
+
 function FillSpecs(level, guid)
     local names = specNames[guid]
     if not names then
@@ -704,8 +745,7 @@ function FillSpecs(level, guid)
 end
 
 -- Refills the submenu if the mouse is still on its entry.
-function ShowSpecs(guid, names)
-    specNames[guid] = names
+function Refill(guid)
     local list = DropDownList3 -- Squire, then this
     if waiting ~= guid or not (list and list:IsShown()) then return end
     local _, button = list:GetPoint()
@@ -870,6 +910,30 @@ hooksecurefunc("UnitPopup_ShowMenu", function(_, _, unit)
         MoveToTop()
     end
     wipe(specNames)
+    wipe(questLists)
     if unit then Request() end -- for the next time a menu opens
     if unit == "target" then AskServices() end
+end)
+
+-- Abandoning one of my quests offers the same to the bots on it. Who they are is read while the quest
+-- is still in my log. "drop" also forgets that a bot completed the quest, so only those on it are told.
+local abandoned -- { id, title, guid, ... }
+
+hooksecurefunc("SetAbandonQuest", function()
+    local index = GetQuestLogSelection()
+    local link = GetQuestLink(index)
+    abandoned = link and { tonumber(strmatch(link, "quest:(%d+)")), GetAbandonQuestName() }
+    if not abandoned then return end
+    EachBot(function(bot, unit)
+        if IsUnitOnQuest(index, unit) then abandoned[#abandoned + 1] = bot end
+    end)
+end)
+
+hooksecurefunc("AbandonQuest", function()
+    local quest = abandoned
+    abandoned = nil
+    if not (quest and quest[3]) then return end
+    Confirm(format("Have your bots abandon %s too?", quest[2]), function()
+        for i = 3, #quest do Tell(quest[i], "drop " .. quest[1]) end
+    end)
 end)

@@ -98,7 +98,11 @@ end
 -- allocate nothing, like the ones above; env.hook is the addon's UnitPopup_ShowMenu hook.
 function env.loadMenu()
     UnitPopupMenus = {}
-    hooksecurefunc = function(_, f) env.hook = f end
+    env.hooks = {}
+    hooksecurefunc = function(name, f)
+        env.hooks[name] = f
+        if name == "UnitPopup_ShowMenu" then env.hook = f end
+    end
     UnitInRaid, UnitClass = nop, nop
     StaticPopupDialogs, YES, NO = {}, "Yes", "No"
     UnitIsDead, UnitIsGhost = nop, nop

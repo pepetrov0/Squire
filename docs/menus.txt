@@ -29,6 +29,7 @@ and the class choices.
   | Revive at Healer     (c) | | Tank Attack (g)| | Set Hearthstone Here |
   | Unstuck              (n) | | Pull        (g)| +----------------------+
   | [Character]              | +----------------+
+  | Quests >             (p) |
   | Equip Upgrades           |
   | Maintenance              |
   | Specialization >     (i) |
@@ -40,6 +41,10 @@ and the class choices.
   (a) if the group has a healer bot not yet healing only this one: All
       Healers, or one of those by name, who then heals only them. On my menu
       it reads "Heal Me Only"
+  (p) one bot only: its quests by title, each with Abandon (asks first) and,
+      if the quest can be shared, Share (the bot shares it with the group).
+      Abandoning a quest of mine in the quest log also asks whether the bots
+      on it should abandon it
   (o) while a healer has focus heal targets. Players in the group who are not
       bots get (a) and (o) too, alone under [Combat]
   (b) the bot, or one of the group, is dead; (c) or is a ghost

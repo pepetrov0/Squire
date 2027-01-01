@@ -2,7 +2,7 @@
 
 How the addon (`Squire/`) and the module (`mod-squire/`) talk. **Any change to a message, its fields or its rules must update this file in the same change.**
 
-Code: `Squire/Version.lua` (`SquireSend`), `Squire/Trade.lua` (`OnMessage`), `Squire/Menu.lua` and `mod-squire/src/mod_squire.cpp` (`Handle`, `SendInventory`, `SendNpc`, `RequestBots`, `SendBots`, `SendSpecs`, `Reset`, `CommandBots`).
+Code: `Squire/Version.lua` (`SquireSend`), `Squire/Trade.lua` (`OnMessage`), `Squire/Menu.lua` and `mod-squire/src/mod_squire.cpp` (`Handle`, `SendInventory`, `SendNpc`, `RequestBots`, `SendBots`, `SendSpecs`, `SendQuests`, `Reset`, `CommandBots`).
 
 ## Transport
 
@@ -20,7 +20,7 @@ Addon messages only, never visible chat. The prefix is `SQUIRE`. A message trave
 
 ## Payload format
 
-A verb, then space-separated decimal integers. The only text is the command that ends a `cmd` message and the name that ends a `bot` or `spec` message.
+A verb, then space-separated decimal integers. The only text is the command that ends a `cmd` message and the name or title that ends a `bot`, `spec` or `quest` message.
 
 ## Version
 
@@ -48,6 +48,7 @@ These work outside a trade. `guid` is the low part of a character's GUID.
 | `npc` | Reply with what the player's target offers the group's bots. |
 | `cmd <guid> <0\|1> <command>` | Give that bot the rest of the message as a playerbots command, as if whispered. With `0` it is spaced out as [below](#spacing), with `1` handed over immediately. |
 | `specs <guid>` | Reply with `specs <guid> <class>` (the class id, `0` if there are no specs to list), a `spec <n> <name>` for each premade spec of the bot's class, and `specs end`. No `spec` messages if the player may not command the bot. The addon picks one with `cmd <guid> 0 talents spec <name>`. |
+| `quests <guid>` | Reply with `quests <guid>`, a `quest <id> <shareable> <title>` for each quest in the bot's log (`shareable` is `1` or `0`), and `quests end`. No `quest` messages if the player may not command the bot. The addon then sends `cmd <guid> 0 drop <id>` or `share <id>`. |
 | `reset <guid>` | What `reset botAI` does: delete the bot's saved settings and restore its default strategies. |
 | `add <guid>` | Same as `.playerbots bot add`; playerbots checks that the player may add the character. |
 | `remove <guid>` | Same as `.playerbots bot remove`; only bots the player added. `0` means every added bot in the player's group. |
@@ -70,7 +71,7 @@ The `npc` reply is `npc`, then `npc <guid> <services>` per commandable bot of th
 
 The addon sends `npc` when the target changes to a friendly NPC that no player controls while the group has a commandable bot, when the first such bot appears in the roster, and when that target's menu opens. A target's menu offers an NPC command only if the last reply has its service.
 
-The addon asks a second after `PLAYER_ENTERING_WORLD`, `PARTY_MEMBERS_CHANGED` or `RAID_ROSTER_UPDATE`, and when a player's unit menu opens, so a menu shows the last reply. It listens from a `bots`, `specs` or `npc` request until the reply ends, so all three are always answered, with an empty list if need be. The roster reply may arrive after the reply to a later request. Recommended settings are a `reset`, a `bots`, and then immediate `cmd` messages once the roster shows the roles the bots have after the reset.
+The addon asks a second after `PLAYER_ENTERING_WORLD`, `PARTY_MEMBERS_CHANGED` or `RAID_ROSTER_UPDATE`, and when a player's unit menu opens, so a menu shows the last reply. It listens from a `bots`, `specs`, `quests` or `npc` request until the reply ends, so all four are always answered, with an empty list if need be. The roster reply may arrive after the reply to a later request. Recommended settings are a `reset`, a `bots`, and then immediate `cmd` messages once the roster shows the roles the bots have after the reset.
 
 ### Spacing
 
