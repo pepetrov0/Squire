@@ -2,7 +2,7 @@
 
 How the addon (`Squire/`) and the module (`mod-squire/`) talk. **Any change to a message, its fields or its rules must update this file in the same change.**
 
-Code: `Squire/Version.lua` (`SquireSend`), `Squire/Trade.lua` (`OnMessage`), `Squire/Menu.lua` and `mod-squire/src/mod_squire.cpp` (`Handle`, `SendInventory`, `SendNpc`, `RequestBots`, `SendBots`, `SendSpecs`, `SendQuests`, `Reset`, `CommandBots`).
+Code: `Squire/Version.lua` (`SquireSend`), `Squire/Trade.lua` (`OnMessage`), `Squire/Menu.lua` and `mod-squire/src/mod_squire.cpp` (`Handle`, `SendInventory`, `SendNpc`, `RequestBots`, `SendBots`, `SendStrategies`, `SendSpecs`, `ActiveSpec`, `SendQuests`, `Reset`, `CommandBots`).
 
 ## Transport
 
@@ -20,7 +20,7 @@ Addon messages only, never visible chat. The prefix is `SQUIRE`. A message trave
 
 ## Payload format
 
-A verb, then space-separated decimal integers. The only text is the command that ends a `cmd` message and the name or title that ends a `bot`, `spec` or `quest` message.
+A verb, then space-separated decimal integers. The only text is the command that ends a `cmd` message, the name or title that ends a `bot`, `spec`, `quest`, `active` or `formation` message, and the state and strategy list of a `has` message.
 
 ## Version
 
@@ -47,7 +47,7 @@ These work outside a trade. `guid` is the low part of a character's GUID.
 | `bots` | Reply with the roster. |
 | `npc` | Reply with what the player's target offers the group's bots. |
 | `cmd <guid> <0\|1> <command>` | Give that bot the rest of the message as a playerbots command, as if whispered. With `0` it is spaced out as [below](#spacing), with `1` handed over immediately. |
-| `specs <guid>` | Reply with `specs <guid> <class>` (the class id, `0` if there are no specs to list), a `spec <n> <name>` for each premade spec of the bot's class, and `specs end`. No `spec` messages if the player may not command the bot. The addon picks one with `cmd <guid> 0 talents spec <name>`. |
+| `specs <guid>` | Reply with `specs <guid> <class>` (the class id, `0` if there are no specs to list), a `spec <n> <name>` for each premade spec of the bot's class, `active <name>` for the one sharing the most talent points with the bot (omitted if none shares any), and `specs end`. No `spec` messages if the player may not command the bot. The addon picks one with `cmd <guid> 0 talents spec <name>`. |
 | `quests <guid>` | Reply with `quests <guid>`, a `quest <id> <shareable> <title>` for each quest in the bot's log (`shareable` is `1` or `0`), and `quests end`. No `quest` messages if the player may not command the bot. The addon then sends `cmd <guid> 0 drop <id>` or `share <id>`. |
 | `reset <guid>` | What `reset botAI` does: delete the bot's saved settings and restore its default strategies. |
 | `add <guid>` | Same as `.playerbots bot add`; playerbots checks that the player may add the character. |
@@ -57,7 +57,7 @@ These work outside a trade. `guid` is the low part of a character's GUID.
 
 The module does not know which commands exist: `cmd` grants nothing a whisper would not, and playerbots applies its own rules to it. Which commands each menu entry sends, and their arguments, are the addon's (`Squire/Menu.lua`), so adding or changing one needs no module or protocol change. The bot answers a command in chat as it normally would.
 
-The roster reply is `bots`, then `bot <guid> <flags> <name>` per character, then `focus <guid> <target>` for each focus heal target of each commandable bot of the group (both low GUIDs), then `bots end`. `flags` is the sum of `1` (the player may command it: a group member, or a bot they added), `2` (added by the player), `4` (tank), `8` (healer) and `16` (has focus heal targets), taken from the bot's active strategies, plus `32` times the number of its talent tree (1 to 3, in the client's order), plus `128` (saves mana, a combat strategy); only a commandable bot has them. `0` is an offline character on the player's account, listed only if playerbots allows account bots.
+The roster reply is `bots`, then `bot <guid> <flags> <name>` per character, then `focus <guid> <target>` for each focus heal target of each commandable bot of the group (both low GUIDs), then the [state](#state) of each commandable bot, then `bots end`. `flags` is the sum of `1` (the player may command it: a group member, or a bot they added), `2` (added by the player), `4` (tank), `8` (healer) and `16` (has focus heal targets), taken from the bot's active strategies, plus `32` times the number of its talent tree (1 to 3, in the client's order), plus `128` (saves mana, a combat strategy); only a commandable bot has them. `0` is an offline character on the player's account, listed only if playerbots allows account bots.
 
 The `npc` reply is `npc`, then `npc <guid> <services>` per commandable bot of the group for which the target is of any use, then `npc end`. The target is the player's server-side selection; without a creature or a group the reply is empty. `services` is the sum of:
 
@@ -72,6 +72,17 @@ The `npc` reply is `npc`, then `npc <guid> <services>` per commandable bot of th
 The addon sends `npc` when the target changes to a friendly NPC that no player controls while the group has a commandable bot, when the first such bot appears in the roster, and when that target's menu opens. A target's menu offers an NPC command only if the last reply has its service.
 
 The addon asks a second after `PLAYER_ENTERING_WORLD`, `PARTY_MEMBERS_CHANGED` or `RAID_ROSTER_UPDATE`, and when a player's unit menu opens, so a menu shows the last reply. It listens from a `bots`, `specs`, `quests` or `npc` request until the reply ends, so all four are always answered, with an empty list if need be. The roster reply may arrive after the reply to a later request. Recommended settings are a `reset`, a `bots`, and then immediate `cmd` messages once the roster shows the roles the bots have after the reset.
+
+### State
+
+For each commandable bot in the roster that is online:
+
+| Message | Meaning |
+|---------|---------|
+| `has <guid> <co\|nc> <list>` | Its active combat or non-combat strategies, as `,name,name,`. A long list is split over several messages, each in that form. |
+| `formation <guid> <name>` | Its formation, by playerbots name. |
+
+The addon reads from these which menu entries to check.
 
 ### Spacing
 
@@ -139,9 +150,73 @@ The module is request and reply only: it never sends anything unprompted. It doe
 
 ## Example
 
-The player trades a bot that has 15g 75s 79c and a Hearthstone in its backpack:
+One session using every message. The player (GUID 1) leads a group with two bots they added, Tanky (2, a protection paladin) and Mender (3, a holy priest), and has an offline character, Alt (4). Strategy lists are shortened, and `--` starts a comment.
 
 ```
+-- Login
+addon  -> version
+module -> version 1010
+
+-- Roster
+addon  -> bots
+module -> bots
+module -> bot 2 71 Tanky             (1 command + 2 added + 4 tank + 32 * tree 2)
+module -> bot 3 219 Mender           (1 + 2 + 8 healer + 16 focus + 32 * tree 2 + 128 saves mana)
+module -> bot 4 0 Alt
+module -> focus 3 2                  (Mender heals only Tanky)
+module -> has 2 co ,tank,tank assist,barmor,
+module -> has 2 nc ,follow,food,bkings,barmor,
+module -> formation 2 near
+module -> has 3 co ,heal,save mana,focus heal targets,
+module -> has 3 nc ,follow,food,save mana,
+module -> formation 3 chaos
+module -> bots end
+
+-- Commands: queued (0), immediate (1), and to every bot (guid 0)
+addon  -> cmd 2 0 formation arrow
+addon  -> cmd 2 1 nc +bmight
+addon  -> cmd 0 0 stay
+
+-- The target is a vendor who repairs, takes Tanky's quest and has one for Mender
+addon  -> npc
+module -> npc
+module -> npc 2 13                   (1 turn-in + 4 vendor + 8 repair)
+module -> npc 3 14                   (2 accept + 4 vendor + 8 repair)
+module -> npc end
+
+-- Specialization menu
+addon  -> specs 3
+module -> specs 3 5                  (class 5, priest)
+module -> spec 1 disc pve
+module -> spec 2 holy pve
+module -> spec 3 shadow pve
+module -> active holy pve
+module -> specs end
+addon  -> cmd 3 0 talents spec disc pve
+
+-- Quests menu
+addon  -> quests 2
+module -> quests 2
+module -> quest 783 0 A Threat Within
+module -> quest 5261 1 Eagan Peltskinner
+module -> quests end
+addon  -> cmd 2 0 share 5261
+addon  -> cmd 2 0 drop 783
+
+-- Recommended settings: reset, read the roles again, then apply (roster and commands shortened)
+addon  -> reset 2
+addon  -> bots
+module -> bots
+module -> ...
+module -> bots end
+addon  -> cmd 2 1 co +avoid aoe,+potions,+racials,+tank assist
+
+-- Dismiss and add: no reply, the next roster shows the result
+addon  -> remove 3
+addon  -> add 4
+addon  -> remove 0                   (every added bot in the group)
+
+-- Trade with Tanky, who has 15g 75s 79c and a Hearthstone
 addon  -> inv
 module -> money 157579
 module -> bag 0 16 0
@@ -152,7 +227,6 @@ addon  -> inv                        (after TRADE_TARGET_ITEM_CHANGED)
 module -> money 157579
 module -> bag 0 16 0
 module -> item 0 1 6948 1 0 0 0 0 0 0 1 1
-module -> end
+module -> end                        (soulbound, so in the "will not be traded" slot)
+addon  -> gold 10000                 (Tanky offers 1g)
 ```
-
-(The Hearthstone is soulbound, so it goes to the "will not be traded" slot.)

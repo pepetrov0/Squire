@@ -9,6 +9,7 @@
 -- A command is { playerbots command, label, help }. What a bot is told is decided here, not by the
 -- server. Extra fields:
 --   when(guid)     whether it is offered; guid 0 is the whole group
+--   state          the movement strategy it leaves the bot with: checked while that lasts
 --   npc            offered in a target's menu only if the NPC has this service for the bot
 --   also           { command, ... } sent after the first
 --   run(guid)      does something else than send the command
@@ -26,6 +27,10 @@ end
 local bots, spare, incoming = {}, {}, nil
 -- [healer guid] = the guid of the only one it heals, 0 for several. Swapped like the roster.
 local focus, focusSpare, focusIncoming = {}, {}, nil
+-- The roster's "has" and "formation" messages, kept whole and searched only when a menu shows them.
+local details, detailsSpare, detailsIncoming = {}, {}, nil
+-- [key .. guid] = what was picked since the last roster, which the menu checks meanwhile.
+local marks = {}
 
 -- Flags: 1 may command, 2 added by me, 4 tank, 8 healer, 16 favours someone when healing, 32 times the
 -- talent tree (1 to 3), 128 saves mana, 0 my offline character (or not in the roster).
@@ -76,6 +81,55 @@ local function EachBot(f)
     for i = 1, count do
         local bot = Guid(units[i])
         if Has(Flags(bot), 1) and f(bot, units[i]) then return true end
+    end
+    return false
+end
+
+-- Whether the bot's strategies of that state (" co ," or " nc ,") include the name; without a name,
+-- whether they are known at all. Strings are made only for the bot's own messages.
+local function Strategy(guid, state, name)
+    for _, message in ipairs(details) do
+        if strfind(message, "^has ") and SquireNumber(message, 5) == guid and strfind(message, state, 1, true)
+            and (not name or strfind(message, "," .. name .. ",", 1, true)) then
+            return true
+        end
+    end
+    return false
+end
+
+local function Is(bot, key, value, read)
+    local mark = marks[key] and marks[key][bot]
+    if mark then return mark == value end
+    return read(bot, value)
+end
+
+-- Whether the value is the bot's current one, for the group any bot's. read(bot, value) asks the roster.
+local function Current(guid, key, value, read)
+    if guid ~= 0 then return Is(guid, key, value, read) end
+    local units, count = Members()
+    for i = 1, count do
+        local bot = Guid(units[i])
+        if Has(Flags(bot), 1) and Is(bot, key, value, read) then return true end
+    end
+    return false
+end
+
+local function Pick(guid, key, value)
+    marks[key] = marks[key] or {}
+    if guid ~= 0 then marks[key][guid] = value return end
+    EachBot(function(bot) marks[key][bot] = value end)
+end
+
+-- Fleeing is following passively, so that does not count as Follow Me.
+local function Moving(bot, name)
+    return Strategy(bot, " nc ,", name) and (name ~= "follow" or not Strategy(bot, " nc ,", "passive"))
+end
+
+local function InFormation(bot, name)
+    for _, message in ipairs(details) do
+        if strfind(message, "^formation ") and SquireNumber(message, 11) == bot then
+            return strfind(message, name, -#name, true) ~= nil
+        end
     end
     return false
 end
@@ -193,7 +247,23 @@ local function RoleSet(guid)
     return sets and sets[Tree(guid)]
 end
 
+local function InRole(bot, role)
+    if not Strategy(bot, " co ,") then return false end
+    local set, current = RoleSet(bot), "dps"
+    if set == "holy" and Strategy(bot, " co ,", "offheal") then
+        current = "offheal"
+    elseif set == "healer" or set == "holy" then
+        current = Strategy(bot, " co ,", "healer dps") and "healdps" or "heal"
+    elseif Strategy(bot, " co ,", "offheal") then
+        current = "offheal"
+    elseif Has(Flags(bot), 4) then
+        current = "tank"
+    end
+    return role == current
+end
+
 local function PickRole(_, guid, role)
+    Pick(guid, "role", role)
     local set, tank = RoleSet(guid), role == "tank"
     if set == "holy" and role == "offheal" then
         -- Replaces holy, the two exclude each other.
@@ -243,6 +313,9 @@ local function Member(guid)
     end
 end
 
+local function Healing(bot) return Has(Flags(bot), 8) end
+local function AnyHealer() return EachBot(Healing) end
+
 -- Whether some healer does not yet heal only that member.
 local function Unfocused(guid)
     local unit = Member(guid)
@@ -278,13 +351,13 @@ end
 
 local function FillHeal(...) FillHealers(...) end
 local healMe = { "focus heal", "Heal Me Only", "Choose who heals only me.",
-    when = function(guid) return guid == 0 and Unfocused(guid) end, fill = FillHeal }
+    when = function(guid) return guid == 0 and AnyHealer() end, fill = FillHeal }
 local healOnly = { "focus heal", "Heal Only", "Choose who heals only this one.",
-    when = function(guid) return guid ~= 0 and Unfocused(guid) end, fill = FillHeal }
+    when = function(guid) return guid ~= 0 and AnyHealer() end, fill = FillHeal }
 local healEqually = { "focus heal clear", "Heal Everyone Equally", "Healers stop favouring anyone.",
     when = function(guid) return Member(guid) and EachBot(Focuses) end, run = HealEqually }
 
-local follow = { "follow", "Follow Me", "Follow me again." }
+local follow = { "follow", "Follow Me", "Follow me again.", state = "follow" }
 local attack = { "attack", "Attack", "Attack my target." }
 local tankattack = { "tank attack", "Tank Attack", "Tanks engage.", when = Tank }
 local pull = { "pull", "Pull", "The tank pulls my target.", when = Tank }
@@ -345,8 +418,8 @@ end
 local ACTIONS = {
     { "Movement",
         follow,
-        { "stay", "Hold Position", "Stay where you are now." },
-        { "flee", "Fall Back", "Stop fighting and follow me, until told to do something else." },
+        { "stay", "Hold Position", "Stay where you are now.", state = "stay" },
+        { "flee", "Fall Back", "Stop fighting and follow me, until told to do something else.", state = "passive" },
         { "summon", "Summon to Me", "Teleport to where I am." },
         { "formation", "Formation", "Choose where it moves around me.", fill = function(...) FillFormations(...) end },
     },
@@ -454,7 +527,7 @@ events:SetScript("OnEvent", function(_, event, prefix, message, _, sender)
     elseif prefix ~= "SQUIRE" or sender ~= UnitName("player") then
         return
     elseif message == "bots" then
-        incoming, focusIncoming = wipe(spare), wipe(focusSpare)
+        incoming, focusIncoming, detailsIncoming = wipe(spare), wipe(focusSpare), wipe(detailsSpare)
     elseif message == "npc" then
         wipe(services)
     elseif message == "bots end" or message == "npc end" or message == "specs end" or message == "quests end" then
@@ -462,6 +535,8 @@ events:SetScript("OnEvent", function(_, event, prefix, message, _, sender)
             local had = Commandable(0)
             bots, spare, incoming = incoming, bots, nil
             focus, focusSpare = focusIncoming, focus
+            details, detailsSpare = detailsIncoming, details
+            wipe(marks)
             if not had then AskServices() end -- a target picked before I had bots
             if applying then FinishRecommend() end
         elseif message == "specs end" and specs then
@@ -483,6 +558,10 @@ events:SetScript("OnEvent", function(_, event, prefix, message, _, sender)
     elseif specs and strmatch(message, "^spec ") then
         local name, spec, mode = strmatch(message, "^spec %d+ ((.-) (pv[ep]))$")
         if SPECS[spec] then specs[2][mode][#specs[2][mode] + 1] = name end
+    elseif specs and strmatch(message, "^active ") then
+        specs[2].active = strsub(message, 8)
+    elseif incoming and (strfind(message, "^has %d+ %a+ ") or strfind(message, "^formation %d+ ")) then
+        detailsIncoming[#detailsIncoming + 1] = message
     elseif strmatch(message, "^quests %d+$") then
         quests = { tonumber(strmatch(message, "%d+")), {} }
     elseif quests and strmatch(message, "^quest ") then
@@ -501,10 +580,11 @@ end)
 
 local info, added = {}, 0 -- the client copies info into the button, so one table serves them all
 
--- An entry without a func is a title.
-local function Add(level, text, help, func, arg1, arg2)
+-- An entry without a func is a title. One given checked as true or false shows a check box.
+local function Add(level, text, help, func, arg1, arg2, checked)
     wipe(info)
-    info.text, info.notCheckable = text, 1
+    info.text, info.checked = text, checked
+    if checked == nil then info.notCheckable = 1 end
     if func then
         info.func, info.arg1, info.arg2 = func, arg1, arg2
         if help then info.tooltipTitle, info.tooltipText, info.tooltipOnButton = text, help, 1 end
@@ -530,6 +610,7 @@ local function Skin(level)
 end
 
 local function Do(command, guid)
+    if command.state then Pick(guid, "move", command.state) end
     if command.run then
         command.run(guid)
     else
@@ -654,16 +735,22 @@ local FORMATIONS = {
 }
 
 local function PickFormation(_, guid, name)
+    Pick(guid, "formation", name)
     Tell(guid, "formation " .. name)
     CloseDropDownMenus()
 end
 
 function FillFormations(level, guid)
-    for _, formation in ipairs(FORMATIONS) do Add(level, formation[2], formation[3], PickFormation, guid, formation[1]) end
+    for _, formation in ipairs(FORMATIONS) do
+        Add(level, formation[2], formation[3], PickFormation, guid, formation[1],
+            Current(guid, "formation", formation[1], InFormation))
+    end
 end
 
 function FillRoles(level, guid)
-    for _, role in ipairs(ROLES[RoleSet(guid)]) do Add(level, LABELS[role][1], LABELS[role][2], PickRole, guid, role) end
+    for _, role in ipairs(ROLES[RoleSet(guid)]) do
+        Add(level, LABELS[role][1], LABELS[role][2], PickRole, guid, role, Current(guid, "role", role, InRole))
+    end
 end
 
 local function PickHealer(_, guid, healer)
@@ -671,18 +758,19 @@ local function PickHealer(_, guid, healer)
     CloseDropDownMenus()
 end
 
--- All of them, or one that does not yet heal only that member.
+-- All of them or one, checked if already healing only that member.
 function FillHealers(level, guid)
     local unit = Member(guid)
     if not unit then return end
     local target = Guid(unit)
-    Add(level, "All Healers", nil, PickHealer, guid, 0)
+    Add(level, "All Healers", nil, PickHealer, guid, 0, not Unfocused(guid))
     EachBot(function(bot)
-        if Has(Flags(bot), 8) and focus[bot] ~= target then Add(level, Name(bot), nil, PickHealer, guid, bot) end
+        if Healing(bot) then Add(level, Name(bot), nil, PickHealer, guid, bot, focus[bot] == target) end
     end)
 end
 
 local function PickChoice(choice, guid, name)
+    Pick(guid, choice[2], name)
     for _, state in ipairs(choice[4]) do Change(guid, state .. " +" .. name) end
     CloseDropDownMenus()
 end
@@ -691,7 +779,11 @@ local function OnChoice(_, pick, name) PickChoice(pick[1], pick[2], name) end
 
 function FillChoices(level, guid, choice)
     local pick = { choice, guid }
-    for i = 5, #choice do Add(level, choice[i][2], nil, OnChoice, pick, choice[i][1]) end
+    -- The last state: non-combat where the choice has it.
+    local function Chosen(bot, name) return Strategy(bot, " " .. choice[4][#choice[4]] .. " ,", name) end
+    for i = 5, #choice do
+        Add(level, choice[i][2], nil, OnChoice, pick, choice[i][1], Current(guid, choice[2], choice[i][1], Chosen))
+    end
 end
 
 local function PickSpec(_, guid, name)
@@ -739,7 +831,7 @@ function FillSpecs(level, guid)
     for _, mode in ipairs(MODES) do
         if #names[mode] > 0 then Add(level, HEADINGS[mode]) end
         for _, name in ipairs(names[mode]) do
-            Add(level, SPECS[strsub(name, 1, -5)], nil, PickSpec, guid, name)
+            Add(level, SPECS[strsub(name, 1, -5)], nil, PickSpec, guid, name, name == names.active)
         end
     end
 end
@@ -763,7 +855,9 @@ local function AddActions(guid)
                 if command.fill then
                     AddSubmenu(2, command[2], command[3], command.fill, guid)
                 else
-                    Add(2, command[2], command[3], Run, command, guid)
+                    local checked
+                    if command.state then checked = Current(guid, "move", command.state, Moving) end
+                    Add(2, command[2], command[3], Run, command, guid, checked)
                 end
             end
         end
@@ -869,7 +963,7 @@ local function Offer(unit, fill)
 
     -- A player in my group who is not a bot can be healed first too.
     if guid and Member(guid) then
-        local first, equally = Unfocused(guid), healEqually.when(guid)
+        local first, equally = AnyHealer(), healEqually.when(guid)
         if not (first or equally) then return end
         if fill then
             Add(2, "Combat")

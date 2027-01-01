@@ -164,8 +164,8 @@ local function heal(entry, who)
     click(who or "All Healers")
 end
 
--- Heal Only sends every healer to one member, then gives way to Heal Everyone Equally.
-local EQUAL = ACTIONS:gsub("Heal Only", "Heal Everyone Equally") .. ",Dismiss Bot"
+-- Heal Only sends every healer to one member, then adds Heal Everyone Equally.
+local EQUAL = ACTIONS:gsub("Heal Only", "Heal Only,Heal Everyone Equally") .. ",Dismiss Bot"
 open("party1")
 heal()
 assert(sent() == "cmd 2 0 focus heal +Botty", sent())
@@ -177,7 +177,8 @@ roster("bot 2 31 Botty", "focus 2 1") -- the server says it heals me
 open("party1")
 assert(find("Heal Only") and find("Heal Everyone Equally"), "someone else is the target")
 open("player")
-assert(not pcall(find, "Heal Me Only"), "already the target")
+hover("Heal Me Only")
+assert(find("All Healers").checked and find("Botty").checked, "already the target")
 assert(find("Heal Everyone Equally"))
 open("party1")
 local before = #env.sent
@@ -200,7 +201,8 @@ assert(since(before) == "cmd 3 0 focus heal +Botty", since(before))
 open("party1")
 entry = find("Heal Only")
 entry.enter(entry)
-assert(texts() == "All Healers,Botty", texts())
+assert(texts() == "All Healers,Botty,Mender", texts())
+assert(find("Mender").checked and not find("Botty").checked and not find("All Healers").checked)
 party = 1
 -- A player in the group who is not a bot.
 party = 2
@@ -208,7 +210,7 @@ roster("bot 2 15 Botty")
 assert(open("party2") == "Combat,Heal Only", texts())
 heal()
 assert(sent() == "cmd 2 0 focus heal +Me", sent())
-assert(open("party2") == "Combat,Heal Everyone Equally", texts())
+assert(open("party2") == "Combat,Heal Only,Heal Everyone Equally", texts())
 click("Heal Everyone Equally")
 assert(sent() == "cmd 2 0 focus heal clear")
 roster("bot 2 3 Botty")
@@ -461,3 +463,71 @@ env.hooks.SetAbandonQuest()
 env.hooks.AbandonQuest()
 assert(not asked, "no bot is on it")
 print("ok")
+
+-- The active choice is checked, from the roster's state or from what was just picked.
+UnitClass = function() return "Paladin", "PALADIN" end
+party = 2
+units.party2 = 3
+local function state()
+    roster("bot 2 35 Botty", "bot 3 35 Mender",
+        "has 2 co ,barmor,cat,", "has 2 nc ,follow,", "has 2 nc ,bkings,barmor,", "formation 2 arrow",
+        "has 3 co ,offheal,", "has 3 nc ,stay,bmight,", "formation 3 near")
+end
+local function checked(...)
+    local out = {}
+    for i = 1, deepest().numButtons do
+        local button = deepest().buttons[i]
+        if button.checked then out[#out + 1] = button.label end
+    end
+    return table.concat(out, ",")
+end
+local function submenu(unit, text)
+    open(unit)
+    hover(text)
+    return checked()
+end
+state()
+open("party1")
+assert(checked() == "Follow Me", checked())
+assert(submenu("party1", "Blessing") == "Kings", checked())
+assert(submenu("party1", "Aura") == "Devotion", checked())
+assert(submenu("party1", "Formation") == "Arrow", checked())
+assert(submenu("party1", "Role") == "Heal", checked())
+-- The group: whatever any bot has.
+open("player")
+assert(checked() == "Follow Me,Hold Position", checked())
+assert(submenu("player", "Formation") == "Near,Arrow", checked())
+-- A pick is checked before the next roster, which then wins; picking it again sends it again.
+click("Line")
+assert(submenu("player", "Formation") == "Line", checked())
+assert(submenu("party1", "Blessing") == "Kings")
+click("Might")
+assert(submenu("party1", "Blessing") == "Might", checked())
+click("Might")
+assert(sent() == "cmd 2 1 nc +bmight")
+open("party1")
+click("Hold Position")
+open("party1")
+assert(checked() == "Hold Position", checked())
+state()
+assert(submenu("party1", "Formation") == "Arrow", checked())
+-- The spec that fits.
+open("party1")
+hover("Specialization")
+env.server("bots end")
+env.server("specs 2 2")
+env.server("spec 1 holy pve")
+env.server("spec 2 ret pve")
+env.server("active ret pve")
+env.server("specs end")
+assert(checked() == "Retribution", checked())
+-- Fleeing bots follow too, but only Fall Back is checked.
+roster("bot 2 35 Botty", "has 2 nc ,follow,passive,")
+open("party1")
+assert(checked() == "Fall Back", checked())
+click("Follow Me")
+open("party1")
+assert(checked() == "Follow Me", checked())
+click("Fall Back")
+open("party1")
+assert(checked() == "Fall Back", checked())

@@ -3,8 +3,10 @@
 #include "Bag.h"
 #include "Chat.h"
 #include "Creature.h"
+#include "DBCStores.h"
 #include "DatabaseEnv.h"
 #include "EventProcessor.h"
+#include "Formations.h"
 #include "GameTime.h"
 #include "Group.h"
 #include "ObjectAccessor.h"
@@ -22,12 +24,13 @@
 #include <list>
 #include <map>
 #include <sstream>
+#include <tuple>
 #include <vector>
 
 namespace
 {
 std::string const PREFIX = "SQUIRE\t";
-uint32 const VERSION = 1009; // of the protocol; the addon refuses any other, so bump both together
+uint32 const VERSION = 1010; // of the protocol; the addon refuses any other, so bump both together
 
 void Send(Player* player, std::string const& message)
 {
@@ -200,6 +203,22 @@ void SendNpc(Player* player)
     Send(player, "npc end");
 }
 
+// A bot's strategies in one state, as ",name,name,", in as many messages as they need.
+void SendStrategies(Player* player, uint32 guid, char const* state, std::vector<std::string> const& names)
+{
+    std::string list = ",";
+    for (std::string const& name : names)
+    {
+        if (list.size() > 1 && list.size() + name.size() > 200) // leaves room for the rest of the 255 bytes
+        {
+            Send(player, Acore::StringFormat("has {} {} {}", guid, state, list));
+            list = ",";
+        }
+        list += name + ",";
+    }
+    Send(player, Acore::StringFormat("has {} {} {}", guid, state, list));
+}
+
 // The group's bots, the bots the player added, and the offline characters among those queried.
 void SendBots(Player* player, QueryResult characters)
 {
@@ -235,6 +254,15 @@ void SendBots(Player* player, QueryResult characters)
                 botAI->GetAiObjectContext()->GetValue<std::list<ObjectGuid>>("focus heal targets")->Get())
                 Send(player, Acore::StringFormat("focus {} {}", botAI->GetBot()->GetGUID().GetCounter(),
                     target.GetCounter()));
+    for (auto const& [guid, bot] : bots)
+        if (bot.first & 1)
+            if (PlayerbotAI* botAI = CommandableAI(player, ObjectAccessor::FindPlayer(guid)))
+            {
+                SendStrategies(player, guid.GetCounter(), "co", botAI->GetStrategies(BOT_STATE_COMBAT));
+                SendStrategies(player, guid.GetCounter(), "nc", botAI->GetStrategies(BOT_STATE_NON_COMBAT));
+                Send(player, Acore::StringFormat("formation {} {}", guid.GetCounter(),
+                    botAI->GetAiObjectContext()->GetValue<Formation*>("formation")->Get()->getName()));
+            }
     Send(player, "bots end");
 }
 
@@ -280,6 +308,44 @@ std::vector<PlayerbotAI*> Bots(Player* player, uint32 guid)
     return {};
 }
 
+// The premade spec sharing the most talent points with the bot's, or -1 without any.
+int32 ActiveSpec(Player* bot, uint32 count)
+{
+    std::map<std::tuple<uint32, uint32, uint32>, uint32> ranks; // by tree, row and column
+    for (auto const& [spell, talent] : bot->GetTalentMap())
+    {
+        if (!bot->HasTalent(spell, bot->GetActiveSpec()))
+            continue;
+
+        TalentSpellPos const* pos = GetTalentSpellPos(spell);
+        TalentEntry const* info = pos ? sTalentStore.LookupEntry(pos->talent_id) : nullptr;
+        TalentTabEntry const* tab = info ? sTalentTabStore.LookupEntry(info->TalentTab) : nullptr;
+        if (tab)
+        {
+            uint32& rank = ranks[{tab->tabpage, info->Row, info->Col}];
+            rank = std::max<uint32>(rank, pos->rank + 1);
+        }
+    }
+
+    int32 best = -1;
+    uint32 most = 0;
+    for (uint32 spec = 0; spec < count; ++spec)
+    {
+        uint32 points = 0;
+        for (auto const& talent : sPlayerbotAIConfig.ParsedSpecLinkOrder[bot->getClass()][spec][80])
+            if (auto const it = ranks.find({talent[0], talent[1], talent[2]}); it != ranks.end())
+                points += std::min(it->second, talent[3]);
+
+        if (points > most)
+        {
+            best = spec;
+            most = points;
+        }
+    }
+
+    return best;
+}
+
 // The premade talent specs of the bot's class, numbered from 1.
 void SendSpecs(Player* player, uint32 guid)
 {
@@ -294,6 +360,8 @@ void SendSpecs(Player* player, uint32 guid)
     Send(player, Acore::StringFormat("specs {} {}", guid, count ? uint32(bot->getClass()) : 0));
     for (uint32 i = 0; i < count; ++i)
         Send(player, Acore::StringFormat("spec {} {}", i + 1, sPlayerbotAIConfig.PremadeSpecName[bot->getClass()][i]));
+    if (int32 const active = count ? ActiveSpec(bot, count) : -1; active >= 0)
+        Send(player, "active " + sPlayerbotAIConfig.PremadeSpecName[bot->getClass()][active]);
     Send(player, "specs end");
 }
 
