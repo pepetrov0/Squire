@@ -511,7 +511,8 @@ local ACTIONS = {
     { "Dungeon",
         { "dc on", "On", "Lead the group through the dungeon.", when = Off,
             run = function() DungeonDo("on") end },
-        { "dc off", "Off", "Stop clearing the dungeon.", when = On, run = function() DungeonDo("off") end },
+        { "dc off", "Off", "Stop clearing the dungeon.", when = On,
+            run = function() Confirm("Stop clearing the dungeon?", function() DungeonDo("off") end) end },
         { "dc pause", "Pause", "Hold here, keeping the progress.", when = Running,
             run = function() DungeonDo("pause\tpause") end },
         { "dc resume", "Resume", "Carry on with the clear.", when = Paused,
@@ -931,13 +932,16 @@ function FillQuests(level, guid)
     for _, quest in ipairs(list) do AddSubmenu(level, quest[3], nil, FillQuest, { guid, quest }) end
 end
 
-local function GoTo(_, entry) DungeonDo("go\t" .. entry) end
+local function GoTo(_, entry, name)
+    Confirm(format("Head for %s?", name), function() DungeonDo("go\t" .. entry) end)
+    CloseDropDownMenus()
+end
 
 function FillBosses(level)
     for _, boss in ipairs(bosses) do
         local entry, name, status = boss[1], boss[2], boss[3]
         if status ~= "dead" then
-            Add(level, status == "skipped" and name .. " (skipped)" or name, nil, GoTo, entry)
+            Add(level, status == "skipped" and name .. " (skipped)" or name, nil, GoTo, entry, name)
         end
     end
 end
