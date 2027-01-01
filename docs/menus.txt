@@ -2,8 +2,8 @@ SQUIRE MENUS
 ============
 
 Every unit menu gets one "Squire >" entry, first below the name; everything is
-inside it: one flat list, one click each, no dialogs. The one further submenu is
-Specialization.
+inside it: one flat list, one click each, no dialogs. The further submenus are
+Role and Specialization.
 
 
   A bot                        Me, as leader               [Name] = heading

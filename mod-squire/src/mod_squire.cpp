@@ -20,6 +20,7 @@
 #include "TradeData.h"
 #include "WorldSession.h"
 #include <map>
+#include <set>
 #include <sstream>
 #include <vector>
 
@@ -171,21 +172,29 @@ uint32 Services(Player* player, Player* bot, Creature* npc)
     return services;
 }
 
+// The bots of the player's group that the player may command.
+std::vector<PlayerbotAI*> GroupBots(Player* player)
+{
+    std::vector<PlayerbotAI*> bots;
+    if (Group* group = player->GetGroup())
+        for (auto const& member : group->GetMemberSlots())
+            if (PlayerbotAI* botAI = CommandableAI(player, ObjectAccessor::FindPlayer(member.guid)))
+                bots.push_back(botAI);
+
+    return bots;
+}
+
 // What the player's target offers each bot of the group.
 void SendNpc(Player* player)
 {
     Send(player, "npc");
     Creature* npc = ObjectAccessor::GetCreature(*player, player->GetTarget());
-    Group* group = player->GetGroup();
-    if (npc && group && (npc->IsQuestGiver() || npc->IsVendor() || npc->IsArmorer() || npc->IsInnkeeper()))
-        for (auto const& member : group->GetMemberSlots())
+    if (npc && (npc->IsQuestGiver() || npc->IsVendor() || npc->IsArmorer() || npc->IsInnkeeper()))
+        for (PlayerbotAI* botAI : GroupBots(player))
         {
-            Player* bot = ObjectAccessor::FindPlayer(member.guid);
-            if (!CommandableAI(player, bot))
-                continue;
-
+            Player* bot = botAI->GetBot();
             if (uint32 const services = Services(player, bot, npc))
-                Send(player, Acore::StringFormat("npc {} {}", member.guid.GetCounter(), services));
+                Send(player, Acore::StringFormat("npc {} {}", bot->GetGUID().GetCounter(), services));
         }
     Send(player, "npc end");
 }
@@ -195,13 +204,8 @@ void SendBots(Player* player, QueryResult characters)
 {
     std::map<ObjectGuid, std::pair<uint32, std::string>> bots; // flags, name
 
-    if (Group* group = player->GetGroup())
-        for (auto const& member : group->GetMemberSlots())
-        {
-            Player* bot = ObjectAccessor::FindPlayer(member.guid);
-            if (PlayerbotAI* botAI = CommandableAI(player, bot))
-                bots[member.guid] = {1 | Roles(botAI), bot->GetName()};
-        }
+    for (PlayerbotAI* botAI : GroupBots(player))
+        bots[botAI->GetBot()->GetGUID()] = {1 | Roles(botAI), botAI->GetBot()->GetName()};
 
     if (PlayerbotMgr* mgr = PlayerbotsMgr::instance().GetPlayerbotMgr(player))
         for (auto it = mgr->GetPlayerBotsBegin(); it != mgr->GetPlayerBotsEnd(); ++it)
@@ -258,18 +262,15 @@ void Command(Player* player, Player* bot, std::string const& command)
 // The bot guid names, or for 0 every commandable bot of the group the player leads.
 std::vector<PlayerbotAI*> Bots(Player* player, uint32 guid)
 {
-    std::vector<PlayerbotAI*> bots;
     if (guid)
     {
         if (PlayerbotAI* botAI = CommandableAI(player, ObjectAccessor::FindPlayerByLowGUID(guid)))
-            bots.push_back(botAI);
+            return {botAI};
     }
     else if (Group* group = player->GetGroup(); group && group->IsLeader(player->GetGUID()))
-        for (auto const& member : group->GetMemberSlots())
-            if (PlayerbotAI* botAI = CommandableAI(player, ObjectAccessor::FindPlayer(member.guid)))
-                bots.push_back(botAI);
+        return GroupBots(player);
 
-    return bots;
+    return {};
 }
 
 // The premade talent specs of the bot's class, numbered from 1.
@@ -289,12 +290,27 @@ void SendSpecs(Player* player, uint32 guid)
     Send(player, "specs end");
 }
 
+// A save is a blocking transaction and changes come in bursts, so each bot is saved once, on the next update.
+// shortcut: a bot that logs out before that update loses the change.
+std::set<ObjectGuid> unsaved;
+
+void SaveChanged()
+{
+    for (ObjectGuid const guid : unsaved)
+        if (Player* bot = ObjectAccessor::FindPlayer(guid))
+            if (PlayerbotAI* botAI = PlayerbotsMgr::instance().GetPlayerbotAI(bot))
+                PlayerbotRepository::instance().Save(botAI);
+
+    unsaved.clear();
+}
+
 // "reset" does what "reset botAI" does, and "strat" turns one strategy on or off. These change the
 // engine directly, not by chat command, so they take effect in the order they are sent.
 void Reset(Player* player, uint32 guid)
 {
     for (PlayerbotAI* botAI : Bots(player, guid))
     {
+        unsaved.erase(botAI->GetBot()->GetGUID()); // or the pending save would undo this
         PlayerbotRepository::instance().Reset(botAI);
         botAI->ResetStrategies(false);
     }
@@ -314,7 +330,7 @@ void ChangeStrategy(Player* player, std::istringstream& in)
             continue;
 
         botAI->ChangeStrategy((on ? "+" : "-") + name, BotState(state - 1));
-        PlayerbotRepository::instance().Save(botAI);
+        unsaved.insert(botAI->GetBot()->GetGUID());
     }
 }
 
@@ -455,7 +471,11 @@ class SquireWorldScript : public WorldScript
 public:
     SquireWorldScript() : WorldScript("SquireWorldScript", {WORLDHOOK_ON_UPDATE}) {}
 
-    void OnUpdate(uint32 diff) override { delayed.Update(diff); }
+    void OnUpdate(uint32 diff) override
+    {
+        delayed.Update(diff);
+        SaveChanged();
+    }
 };
 
 class SquirePlayerScript : public PlayerScript

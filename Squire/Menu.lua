@@ -22,13 +22,15 @@ end
 
 -- [guid] = its "bot" message. Two tables are reused in turn, so a roster allocates next to nothing.
 local bots, spare, incoming = {}, {}, nil
-local services = {} -- [guid] = what my target offers that bot, see the protocol
 
 -- Flags: 1 may command, 2 added by me, 4 tank, 8 healer, 16 favours someone when healing, 32 times the
 -- talent tree (1 to 3), 0 my offline character (or not in the roster).
 local function Flags(guid) return bots[guid] and tonumber(strmatch(bots[guid], "^bot %d+ (%d+)")) or 0 end
 local function Name(guid) return bots[guid] and strmatch(bots[guid], "(%S+)$") or "" end
 local function Has(flags, bit) return flags % (bit * 2) >= bit end
+
+-- The roster message again with other flags, to mark a change before the next roster.
+local function SetFlags(guid, flags) bots[guid] = "bot " .. guid .. " " .. flags .. " " .. Name(guid) end
 
 local RAID, PARTY = {}, { "player", "party1", "party2", "party3", "party4" }
 for i = 1, 40 do RAID[i] = "raid" .. i end
@@ -40,34 +42,40 @@ local function Members()
     return PARTY, GetNumPartyMembers() + 1
 end
 
-local function Guid(unit) return tonumber(strsub(UnitGUID(unit), -8), 16) end
-
--- A when() for commands only one role obeys; for the group, one bot of that role is enough.
-local function Role(bit)
-    return function(guid)
-        if guid ~= 0 then return Has(Flags(guid), bit) end
-        local units, count = Members()
-        for i = 1, count do
-            local flags = Flags(Guid(units[i]))
-            if Has(flags, 1) and Has(flags, bit) then return true end
-        end
-        return false
+-- The low part of the unit's GUID, its last eight hex digits, read without cutting a substring.
+local function Guid(unit)
+    local guid, value = UnitGUID(unit), 0
+    for i = -8, -1 do
+        local byte = strbyte(guid, i)
+        value = value * 16 + (byte < 58 and byte - 48 or byte % 32 + 9)
     end
+    return value
 end
-local Commandable, Tank, Healer, Focused = Role(1), Role(4), Role(8), Role(16)
 
 local FillSpecs, FillRoles -- defined below
 local class -- of the bot whose menu is open, such as "PALADIN"
 
 local function Tell(guid, command) SquireSend("cmd " .. guid .. " " .. command) end
 
+-- Calls f for each commandable bot of the group until one call returns true, and says whether one did.
 local function EachBot(f)
     local units, count = Members()
     for i = 1, count do
         local bot = Guid(units[i])
-        if Has(Flags(bot), 1) then f(bot, units[i]) end
+        if Has(Flags(bot), 1) and f(bot, units[i]) then return true end
+    end
+    return false
+end
+
+-- A when() for commands only one role obeys; for the group, one bot of that role is enough.
+local function Role(bit)
+    local function Obeys(guid) return Has(Flags(guid), bit) end
+    return function(guid)
+        if guid ~= 0 then return Obeys(guid) end
+        return EachBot(Obeys)
     end
 end
+local Commandable, Tank, Healer, Focused = Role(1), Role(4), Role(8), Role(16)
 
 -- A when(): the bot, or for the group any of them, passes the unit test.
 local function AnyBot(test)
@@ -103,7 +111,6 @@ local RECOMMENDED = {
     healer = { "1 1 save mana", "2 1 save mana", "1 1 cure", "2 1 cure" },
     dps = { "1 1 dps assist", "2 1 dps assist", "1 1 threat" },
 }
-SquireRecommended = RECOMMENDED -- for the tests
 
 local function Apply(guid, list)
     for _, change in ipairs(list) do SquireSend("strat " .. guid .. " " .. change) end
@@ -127,7 +134,7 @@ local function FinishRecommend()
     applying = nil
     Apply(guid, RECOMMENDED.all)
     if guid == 0 then EachBot(ApplyRole) else ApplyRole(guid) end
-    DEFAULT_CHAT_FRAME:AddMessage("|cff33ff99Squire|r applied the recommended settings.")
+    SquireLog("applied the recommended settings.")
 end
 
 -- The roles of a talent tree, by class and the tree's number. A tree with one role is left out.
@@ -177,7 +184,7 @@ local function PickRole(_, guid, role)
         -- The menu shows the last roster, so mark the new role until the next one.
         local flags = Flags(guid)
         flags = flags - (Has(flags, 4) and 4 or 0) + (tank and 4 or 0)
-        bots[guid] = "bot " .. guid .. " " .. flags .. " " .. Name(guid)
+        SetFlags(guid, flags)
     end
     CloseDropDownMenus()
 end
@@ -187,7 +194,7 @@ local function SetFocused(guid, on)
     EachBot(function(bot)
         local flags = Flags(bot)
         if (guid == 0 or guid == bot) and Has(flags, 8) and Has(flags, 16) ~= on then
-            bots[bot] = "bot " .. bot .. " " .. (flags + (on and 16 or -16)) .. " " .. Name(bot)
+            SetFlags(bot, flags + (on and 16 or -16))
         end
     end)
 end
@@ -248,6 +255,7 @@ local ACTIONS = {
 
 -- What a target's menu offers.
 local ENEMY = { attack, tankattack, pull }
+local ERRANDS = { talk, accept, sellgray, repair }
 local FRIEND = { talk, accept, sellgray, repair, home }
 
 -- [verb] = { label, help }
@@ -335,9 +343,8 @@ events:SetScript("OnEvent", function(_, event, prefix, message, _, sender)
     elseif strmatch(message, "^npc ") then
         local guid, offered = strmatch(message, "^npc (%d+) (%d+)$")
         if guid then services[tonumber(guid)] = tonumber(offered) end
-    elseif incoming then
-        local guid = strmatch(message, "^bot (%d+) %d+ ")
-        if guid then incoming[tonumber(guid)] = message end
+    elseif incoming and strfind(message, "^bot %d+ %d+ ") then
+        incoming[SquireNumber(message, 5)] = message
     end
 end)
 
@@ -402,6 +409,18 @@ local function ServesAny(commands, guid)
     return false
 end
 
+local listButtons = {} -- [level] = its buttons, looked up once: building their names is garbage
+
+local function Buttons(level)
+    local buttons = listButtons[level]
+    if not buttons then
+        buttons = {}
+        for i = 1, UIDROPDOWNMENU_MAXBUTTONS do buttons[i] = _G["DropDownList" .. level .. "Button" .. i] end
+        listButtons[level] = buttons
+    end
+    return buttons
+end
+
 -- Shows the entry's fill(level, arg) beside it.
 local function Cascade(button)
     local parent = button:GetParent()
@@ -415,7 +434,7 @@ local function Cascade(button)
     local name = "DropDownList" .. level
     local list = _G[name]
     list.numButtons, list.maxWidth = 0, 0
-    for i = 1, UIDROPDOWNMENU_MAXBUTTONS do _G[name .. "Button" .. i]:Hide() end
+    for _, other in ipairs(Buttons(level)) do other:Hide() end
 
     added = 0
     button.arg1(level, button.arg2)
@@ -553,11 +572,8 @@ local function AddTarget(commands)
         end
         return
     end
-    for _, command in ipairs(FRIEND) do
-        if command ~= home and Serves(command, 0) then
-            Add(2, "Run Errands", "Turn in and accept quests, equip upgrades, then sell junk and repair: whatever this NPC offers.", RunErrands)
-            break
-        end
+    if ServesAny(ERRANDS, 0) then
+        Add(2, "Run Errands", "Turn in and accept quests, equip upgrades, then sell junk and repair: whatever this NPC offers.", RunErrands)
     end
     if Serves(home, 0) then Add(2, home[2], home[3], SetHome) end
 end
@@ -573,7 +589,11 @@ local function ByName(a, b) return Name(a) < Name(b) end
 -- My own menu: every character to add, and dismissal.
 local function AddRoster()
     wipe(sorted)
-    for guid in pairs(bots) do sorted[#sorted + 1] = guid end
+    -- Only those listed below: every name sorted is a string made.
+    for guid in pairs(bots) do
+        local flags = Flags(guid)
+        if flags == 0 or Has(flags, 2) and not InGroup() then sorted[#sorted + 1] = guid end
+    end
     table.sort(sorted, ByName)
     if not InGroup() then Add(2, "Manage") end -- in a group, it follows the actions under that heading
     for _, guid in ipairs(sorted) do
@@ -616,13 +636,9 @@ local function Offer(unit, fill)
     if unit ~= "target" then return end
     local commands = UnitCanAttack("player", unit) and ENEMY or not guid and FRIEND
     if not commands or not InGroup() then return end
-    local units, count = Members()
-    for i = 1, count do
-        local bot = Guid(units[i])
-        if Has(Flags(bot), 1) and ServesAny(commands, bot) then
-            if fill then AddTarget(commands) end
-            return true
-        end
+    if EachBot(function(bot) return ServesAny(commands, bot) end) then
+        if fill then AddTarget(commands) end
+        return true
     end
 end
 

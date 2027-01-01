@@ -7,7 +7,7 @@ SquireReady = false -- the other files send nothing and add nothing to menus unt
 -- Bumped on every breaking protocol change, together with the module's.
 local mine = 1006
 
-local function Log(msg) DEFAULT_CHAT_FRAME:AddMessage(TAG .. " " .. msg) end
+function SquireLog(msg) DEFAULT_CHAT_FRAME:AddMessage(TAG .. " " .. msg) end
 
 local waiting = {}
 
@@ -19,6 +19,17 @@ function SquireSend(message)
     if SquireReady then SendAddonMessage("SQUIRE", message, "WHISPER", UnitName("player")) end
 end
 
+-- The number at position i and where the one after it starts. A capture would make a string of it,
+-- garbage in replies that run to a hundred messages and more.
+function SquireNumber(message, i)
+    local value, byte = 0, strbyte(message, i)
+    while byte and byte >= 48 and byte <= 57 do
+        value, i = value * 10 + byte - 48, i + 1
+        byte = strbyte(message, i)
+    end
+    return value, i + 1
+end
+
 local events = CreateFrame("Frame")
 
 -- OnUpdate runs only while shown.
@@ -28,7 +39,7 @@ timeout:SetScript("OnUpdate", function(self, elapsed)
     self.left = self.left - elapsed
     if self.left <= 0 then
         self:Hide()
-        Log("is off: no answer from mod-squire. The server needs version " .. mine .. ".")
+        SquireLog("is off: no answer from mod-squire. The server needs version " .. mine .. ".")
     end
 end)
 
@@ -50,9 +61,9 @@ events:SetScript("OnEvent", function(_, event, prefix, message, _, sender)
     timeout:Hide()
     SquireReady = theirs == mine
     if not SquireReady then
-        Log("is off: the addon is version " .. mine .. " but mod-squire is " .. theirs .. ". Update both to match.")
+        SquireLog("is off: the addon is version " .. mine .. " but mod-squire is " .. theirs .. ". Update both to match.")
         return
     end
-    if timeout.left <= 0 then Log("is on: mod-squire answered late.") end
+    if timeout.left <= 0 then SquireLog("is on: mod-squire answered late.") end
     for _, f in ipairs(waiting) do f() end
 end)

@@ -286,4 +286,11 @@ open("party1")
 spec = find("Specialization")
 spec.enter(spec)
 assert(skinned.DropDownList3MenuBackdrop == "Transparent")
+-- GUIDs are hex: letters count too.
+CloseDropDownMenus()
+units.party2 = 0xABCDEF
+roster("bot 11259375 3 Hexa")
+open("party2")
+click("Hold Position")
+assert(sent() == "cmd 11259375 stay", sent())
 print("ok")

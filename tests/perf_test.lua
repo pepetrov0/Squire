@@ -91,11 +91,11 @@ local function trades()
     local one = used()
     receive(same) -- fills the second buffer
     check("retained: one snapshot of 160 items", used() - one, 16, "KB")
-    -- Not zero: Lua 5.1 recreates the short strings captured from bag and slot numbers, and may
+    -- Not zero: Lua 5.1 recreates the short strings captured from the other messages, and may
     -- resize its own string table after the forced collection.
-    check("allocated: unchanged snapshot", allocated(receive, same), 4, "KB")
+    check("allocated: unchanged snapshot", allocated(receive, same), 1, "KB")
     receive(same)
-    check("allocated: one item changed", allocated(receive, toggled), 4, "KB")
+    check("allocated: one item changed", allocated(receive, toggled), 1, "KB")
     check("API calls: unchanged snapshot", calls(receive, toggled), 100, "")
     check("API calls: one item changed", calls(receive, same), 105, "")
 
@@ -174,10 +174,10 @@ local function menus()
     visit()
     env.sent = {}
     check("retained: menus and a roster of 49", used() - empty, 16, "KB")
-    check("allocated: unchanged roster reply", allocated(function() open("player", 1) receive(roster) end), 4, "KB")
+    check("allocated: unchanged roster reply", allocated(function() open("player", 1) receive(roster) end), 1, "KB")
     for _, case in ipairs({ { "own", "player" }, { "bot's", "raid2" }, { "target's", "target" } }) do
         open(case[2], 2)
-        check("allocated: " .. case[1] .. " Squire submenu", allocated(open, case[2], 2), 4, "KB")
+        check("allocated: " .. case[1] .. " Squire submenu", allocated(open, case[2], 2), 1, "KB")
         local start = os.clock()
         for _ = 1, 500 do open(case[2], 2) end
         check("CPU time: " .. case[1] .. " Squire submenu", (os.clock() - start) * 1000 / 500, 1, "ms")
@@ -190,7 +190,7 @@ local function menus()
     end
     spec.enter(spec)
     receive({ "specs 2 11", "spec 1 resto pve", "spec 2 balance pve", "specs end" })
-    check("allocated: spec submenu", allocated(spec.enter, spec), 4, "KB")
+    check("allocated: spec submenu", allocated(spec.enter, spec), 1, "KB")
 
     receive(roster)
     check("allocated: another addon's submenu", allocated(function()

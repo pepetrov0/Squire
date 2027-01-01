@@ -40,12 +40,7 @@ local function CreateWindow()
     frame.money:FontTemplate()
     frame.money:Point("BOTTOMRIGHT", frame.holder, "TOPRIGHT", -2, 4)
 
-    local click = CreateFrame("Button", nil, frame)
-    click:SetAllPoints(frame.money)
-    click:RegisterForClicks("RightButtonUp")
-    click:SetScript("OnEnter", ns.Money_OnEnter)
-    click:SetScript("OnLeave", GameTooltip_Hide)
-    click:SetScript("OnClick", function() StaticPopup_Show("SQUIRE_TRADE_GOLD", UnitName("NPC")) end)
+    ns.MoneyButton(frame):SetAllPoints(frame.money)
 
     frame.bags, frame.counts = {}, {}
     frame:Hide()
@@ -84,6 +79,11 @@ local function CreateButton(frame, slot)
     count:FontTemplate(E.Libs.LSM:Fetch("font", E.db.bags.countFont), E.db.bags.countFontSize, E.db.bags.countFontOutline)
     local color = E.db.bags.countFontColor
     count:SetTextColor(color.r, color.g, color.b)
+
+    button.bindType = button:CreateFontString(nil, "OVERLAY")
+    button.bindType:Point("TOP", 0, -2)
+    button.bindType:FontTemplate(E.Libs.LSM:Fetch("font", E.db.bags.itemLevelFont),
+        E.db.bags.itemLevelFontSize, E.db.bags.itemLevelFontOutline)
     return button
 end
 
@@ -139,14 +139,7 @@ local function Place(size, width, reverse)
         local frame = Bag(bag)
         window.counts[bag] = count
         for slot = 1, count do
-            local button = frame.buttons[slot]
-            if not button then
-                button = CreateButton(frame, slot)
-                button.bindType = button:CreateFontString(nil, "OVERLAY")
-                button.bindType:Point("TOP", 0, -2)
-                button.bindType:FontTemplate(E.Libs.LSM:Fetch("font", E.db.bags.itemLevelFont),
-                    E.db.bags.itemLevelFontSize, E.db.bags.itemLevelFontOutline)
-            end
+            local button = frame.buttons[slot] or CreateButton(frame, slot)
             button:Size(size)
             button:ClearAllPoints()
             button:Point(corner, window.holder, corner,

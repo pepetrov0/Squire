@@ -2,7 +2,7 @@
 
 How the addon (`Squire/`) and the module (`mod-squire/`) talk. **Any change to a message, its fields or its rules must update this file in the same change.**
 
-Code: `Squire/Version.lua`, `Squire/Trade.lua` (`Send`, `OnMessage`), `Squire/Menu.lua` and `mod-squire/src/mod_squire.cpp` (`Handle`, `SendInventory`, `SendNpc`, `RequestBots`, `SendBots`, `SendSpecs`, `Reset`, `ChangeStrategy`, `CommandBots`).
+Code: `Squire/Version.lua` (`SquireSend`), `Squire/Trade.lua` (`OnMessage`), `Squire/Menu.lua` and `mod-squire/src/mod_squire.cpp` (`Handle`, `SendInventory`, `SendNpc`, `RequestBots`, `SendBots`, `SendSpecs`, `Reset`, `ChangeStrategy`, `CommandBots`).
 
 ## Transport
 
@@ -57,12 +57,6 @@ These work outside a trade. `guid` is the low part of a character's GUID.
 
 The module does not know which commands exist: `cmd` grants nothing a whisper would not, and playerbots applies its own rules to it. Which commands each menu entry sends, and their arguments, are the addon's (`Squire/Menu.lua`), so adding or changing one needs no module or protocol change. The bot answers a command in chat as it normally would.
 
-### Spacing
-
-A bot orders commands it receives together as it likes. The module therefore hands each bot its `cmd` commands in the order received, at least 100 ms apart: the first at once if the bot has had none for 100 ms, the rest queued. Permission is checked again when a queued one runs. Other messages are not delayed.
-
-`reset` and `strat` change the bot's engine directly, not by chat command, so they take effect in the order sent and work on a bot with `chat` off. The bot does not answer them in chat. Names are playerbots strategy names.
-
 The roster reply is `bots`, then `bot <guid> <flags> <name>` per character, then `bots end`. `flags` is the sum of `1` (the player may command it: a group member, or a bot they added), `2` (added by the player), `4` (tank), `8` (healer) and `16` (has focus heal targets), taken from the bot's active strategies, plus `32` times the number of its talent tree (1 to 3, in the client's order); only a commandable bot has them. `0` is an offline character on the player's account, listed only if playerbots allows account bots.
 
 The `npc` reply is `npc`, then `npc <guid> <services>` per commandable bot of the group for which the target is of any use, then `npc end`. The target is the player's server-side selection; without a creature or a group the reply is empty. `services` is the sum of:
@@ -79,6 +73,12 @@ The addon sends `npc` when the target changes to a friendly NPC that no player c
 
 The addon asks a second after `PLAYER_ENTERING_WORLD`, `PARTY_MEMBERS_CHANGED` or `RAID_ROSTER_UPDATE`, and when a player's unit menu opens, so a menu shows the last reply. It listens from a `bots`, `specs` or `npc` request until the reply ends, so all three are always answered, with an empty list if need be. The roster reply may arrive after the reply to a later request. Recommended settings are a `reset`, a `bots`, and then `strat` messages once the roster shows the roles the bots have after the reset.
 
+### Spacing
+
+A bot orders commands it receives together as it likes. The module therefore hands each bot its `cmd` commands in the order received, at least 100 ms apart: the first at once if the bot has had none for 100 ms, the rest queued. Permission is checked again when a queued one runs. Other messages are not delayed.
+
+`reset` and `strat` change the bot's engine directly, not by chat command, so they take effect in the order sent and work on a bot with `chat` off. The bot does not answer them in chat. Names are playerbots strategy names.
+
 ## Numbering
 
 | Name | Meaning |
@@ -88,7 +88,7 @@ The addon asks a second after `PLAYER_ENTERING_WORLD`, `PARTY_MEMBERS_CHANGED` o
 
 The keyring and bank are not covered. Money is always in copper.
 
-## Addon to module
+## Trade: addon to module
 
 | Payload | Effect |
 |---------|--------|
@@ -104,7 +104,7 @@ The keyring and bank are not covered. Money is always in copper.
 
 `gold` sets the bot's offered gold directly, replacing any earlier amount, without a playerbots command.
 
-## Module to addon
+## Trade: module to addon
 
 One inventory reply is a sequence, in this order:
 

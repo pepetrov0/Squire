@@ -65,7 +65,7 @@ Right-click a bot's portrait to command it, or your own to command all of them o
 4. Right-click the bot's money to set how much gold it offers.
 
 > [!NOTE]
-> The bot's bags only appear if the server lets you fully command that bot. The keyring and bank are not shown, and item tooltips do not include gems.
+> The bot's bags only appear if the server lets you fully command that bot. The keyring and bank are not shown.
 
 ## Development
 

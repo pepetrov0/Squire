@@ -51,7 +51,7 @@ end
 UIParent, GameTooltip, StaticPopupDialogs = stub(), stub(), {}
 CONTAINER_WIDTH, BACKPACK_HEIGHT = 192, 240
 NUM_CONTAINER_COLUMNS, ROWS_IN_BG_TEXTURE, BG_TEXTURE_HEIGHT = 4, 6, 512
-format, strmatch = string.format, string.match
+format, strmatch, strfind, strbyte = string.format, string.match, string.find, string.byte
 strsplit = function(_, s)
     local a, b = s:match("^(%S+) ?(.*)$")
     return a, b
@@ -142,7 +142,7 @@ function env.loadMenu()
         button.x, button.y = 15, -(list.numButtons - 1) * 16 - 15
     end
     GetNumRaidMembers = function() return 0 end
-    strsub, strupper, gsub, gmatch, strfind = string.sub, string.upper, string.gsub, string.gmatch, string.find
+    strsub, strupper, gsub, gmatch = string.sub, string.upper, string.gsub, string.gmatch
     env.load("Squire/Menu.lua")
 end
 

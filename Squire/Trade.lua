@@ -81,21 +81,27 @@ StaticPopupDialogs["SQUIRE_TRADE_GOLD"] = {
     whileDead = 1,
 }
 
-local function CreateMoney(frame)
-    local money = CreateFrame("Frame", frame:GetName() .. "Money", frame, "SmallMoneyFrameTemplate")
-    money:SetPoint("TOPRIGHT", -2, -216)
-    MoneyFrame_SetType(money, "STATIC")
-
-    local click = CreateFrame("Button", nil, frame)
-    click:SetPoint("BOTTOMLEFT", frame, "TOPLEFT", 16, -234)
-    click:SetPoint("TOPRIGHT", frame, "TOPRIGHT", -8, -212)
-    click:SetFrameLevel(money:GetFrameLevel() + 5)
+-- The invisible button over a money display: right-click asks how much the bot should trade.
+local function MoneyButton(parent)
+    local click = CreateFrame("Button", nil, parent)
     click:RegisterForClicks("RightButtonUp")
     click:SetScript("OnEnter", Money_OnEnter)
     click:SetScript("OnLeave", GameTooltip_Hide)
     click:SetScript("OnClick", function()
         StaticPopup_Show("SQUIRE_TRADE_GOLD", UnitName("NPC"))
     end)
+    return click
+end
+
+local function CreateMoney(frame)
+    local money = CreateFrame("Frame", frame:GetName() .. "Money", frame, "SmallMoneyFrameTemplate")
+    money:SetPoint("TOPRIGHT", -2, -216)
+    MoneyFrame_SetType(money, "STATIC")
+
+    local click = MoneyButton(frame)
+    click:SetPoint("BOTTOMLEFT", frame, "TOPLEFT", 16, -234)
+    click:SetPoint("TOPRIGHT", frame, "TOPRIGHT", -8, -212)
+    click:SetFrameLevel(money:GetFrameLevel() + 5)
     frame.money = money
 end
 
@@ -320,7 +326,7 @@ function Layout(bagsToggled)
 end
 
 -- What Trade_ElvUI.lua shares with the windows above.
-ns.TINT, ns.CreateButton, ns.SetItem, ns.ItemString, ns.Money_OnEnter = TINT, CreateButton, SetItem, ItemString, Money_OnEnter
+ns.TINT, ns.CreateButton, ns.SetItem, ns.ItemString, ns.MoneyButton = TINT, CreateButton, SetItem, ItemString, MoneyButton
 
 ns.Layout = Layout
 
@@ -336,7 +342,13 @@ local function Refresh()
 end
 
 local function OnMessage(message)
-    -- No captures beyond what every message needs: each one can be a new string.
+    -- Items are nearly all of a snapshot, so they are read without captures.
+    if incoming and strfind(message, "^item %d+ %d+ ") then
+        local bag, at = SquireNumber(message, 6)
+        local info = incoming.bags[bag]
+        if info and info.size then info[SquireNumber(message, at)] = message end
+        return
+    end
     local verb, a, b = strmatch(message, "^(%a+) ?(%d*) ?(%d*)")
 
     if verb == "money" then
@@ -350,9 +362,6 @@ local function OnMessage(message)
         local info = incoming.bags[bag] or {}
         info.size, info.itemId = tonumber(b), tonumber(strmatch(message, "(%d+)$"))
         incoming.bags[bag] = info
-    elseif verb == "item" then
-        local info = incoming.bags[tonumber(a)]
-        if info and info.size then info[tonumber(b)] = message end
     elseif verb == "end" then
         data, incoming = incoming, nil
         Refresh()
