@@ -193,6 +193,22 @@ local picked = strats("DPS")
 assert(picked:find("strat 2 1 0 offheal;strat 2 1 1 cat;", 1, true), picked)
 open("party1")
 assert(not pcall(find, "Heal Me First"))
+roster("bot 2 15 Botty", "bot 4 0 Alt")
+-- Class choices: under the class's name, above Combat, each a submenu.
+local function choose(class, entry, pick)
+    UnitClass = function() return "Name of " .. class, class end
+    local top = open("party1")
+    assert(top:find("Formation,Name of " .. class .. ",", 1, true) and top:find(entry .. ".-,Combat,"), top)
+    local button = find(entry)
+    button.enter(button)
+    local count = #env.sent
+    click(pick)
+    return since(count)
+end
+assert(choose("PALADIN", "Blessing", "Kings") == "strat 2 2 1 bkings")
+assert(choose("PALADIN", "Aura", "Devotion") == "strat 2 1 1 barmor;strat 2 2 1 barmor")
+assert(choose("WARLOCK", "Soulstone", "Healer") == "strat 2 2 1 ss healer")
+assert(not open("player"):find("Soulstone"), "one bot only")
 UnitClass = function() end
 roster("bot 2 15 Botty", "bot 4 0 Alt")
 

@@ -1,6 +1,7 @@
 -- Bot actions in the unit menus, under one Squire entry: a bot's own menu acts on it, mine (as
 -- leader) on the whole group, and a target's on every bot. One flat list, one click per entry, no
--- dialogs. The submenus inside it are Formation, Role and Specialization.
+-- dialogs. The submenus inside it are Formation, Role, Specialization and
+-- the class choices.
 -- They are filled and shown here, in the client's own dropdown lists, when the mouse enters their
 -- entry; 3.3.5 unit menus break on a third level of their own. Menus and rosters are rebuilt often, so buttons carry plain values and nothing is built
 -- per button.
@@ -52,8 +53,8 @@ local function Guid(unit)
     return value
 end
 
-local FillFormations, FillSpecs, FillRoles -- defined below
-local class -- of the bot whose menu is open, such as "PALADIN"
+local FillFormations, FillSpecs, FillRoles, FillChoices -- defined below
+local class, className -- of the bot whose menu is open, such as "PALADIN", "Paladin"
 
 local function Tell(guid, command) SquireSend("cmd " .. guid .. " " .. command) end
 
@@ -215,6 +216,53 @@ local home = { "home", "Set Hearthstone Here", "Make a nearby innkeeper's inn yo
 local sellgray = { "s gray", "Sell Junk", "Sell grey items to a nearby vendor.", npc = 4 }
 local repair = { "repair", "Repair", "Repair at a nearby vendor.", npc = 8 }
 
+-- What only one class can be told: { class, label, help, states, { name, label }, ... }. The names are
+-- playerbots strategies, turned on in those states (1 combat, 2 non-combat), where each replaces the
+-- others of its entry. Only what the bot keeps up by itself belongs here.
+local CHOICES = {
+    { "HUNTER", "Aspect", "Choose the aspect it keeps up.", { 1, 2 },
+        { "bdps", "Hawk" }, { "bspeed", "Pack" }, { "rnature", "Wild" } },
+    { "MAGE", "Armor", "Choose the armor it keeps up.", { 1, 2 },
+        { "bdps", "Molten Armor" }, { "bmana", "Mage Armor" } },
+    -- playerbots reads the blessing from the non-combat strategies only.
+    { "PALADIN", "Blessing", "Choose the blessing it hands out.", { 2 },
+        { "bkings", "Kings" }, { "bmight", "Might" }, { "bwisdom", "Wisdom" }, { "bsanc", "Sanctuary" } },
+    { "PALADIN", "Aura", "Choose the aura it keeps up.", { 1, 2 },
+        { "barmor", "Devotion" }, { "baoe", "Retribution" }, { "bcast", "Concentration" }, { "bspeed", "Crusader" },
+        { "rshadow", "Shadow Resistance" }, { "rfrost", "Frost Resistance" }, { "rfire", "Fire Resistance" } },
+    { "SHAMAN", "Earth Totem", "Choose its earth totem.", { 1 },
+        { "strength of earth", "Strength of Earth" }, { "stoneskin", "Stoneskin" }, { "tremor", "Tremor" },
+        { "earthbind", "Earthbind" } },
+    { "SHAMAN", "Fire Totem", "Choose its fire totem.", { 1 },
+        { "searing", "Searing" }, { "magma", "Magma" }, { "flametongue", "Flametongue" }, { "wrath", "Wrath" },
+        { "frost resistance", "Frost Resistance" } },
+    { "SHAMAN", "Water Totem", "Choose its water totem.", { 1 },
+        { "healing stream", "Healing Stream" }, { "mana spring", "Mana Spring" }, { "cleansing", "Cleansing" },
+        { "fire resistance", "Fire Resistance" } },
+    { "SHAMAN", "Air Totem", "Choose its air totem.", { 1 },
+        { "windfury", "Windfury" }, { "wrath of air", "Wrath of Air" }, { "grounding", "Grounding" },
+        { "nature resistance", "Nature Resistance" } },
+    { "WARLOCK", "Soulstone", "Choose who it keeps a soulstone on.", { 2 },
+        { "ss self", "Itself" }, { "ss master", "Me" }, { "ss tank", "Tank" }, { "ss healer", "Healer" } },
+    { "WARLOCK", "Demon", "Choose the demon it summons.", { 2 },
+        { "imp", "Imp" }, { "voidwalker", "Voidwalker" }, { "succubus", "Succubus" },
+        { "felhunter", "Felhunter" }, { "felguard", "Felguard" } },
+    { "WARLOCK", "Curse", "Choose the curse it uses.", { 1 },
+        { "curse of agony", "Agony" }, { "curse of elements", "Elements" }, { "curse of doom", "Doom" },
+        { "curse of exhaustion", "Exhaustion" }, { "curse of tongues", "Tongues" },
+        { "curse of weakness", "Weakness" } },
+    { "WARLOCK", "Weapon Stone", "Choose the stone it puts on its weapon.", { 2 },
+        { "spellstone", "Spellstone" }, { "firestone", "Firestone" } },
+}
+
+-- Their menu entries, under a heading named after the class.
+local CLASS_ACTIONS = { "Class" }
+for _, choice in ipairs(CHOICES) do
+    CLASS_ACTIONS[#CLASS_ACTIONS + 1] = { choice[1], choice[2], choice[3],
+        when = function(guid) return guid ~= 0 and class == choice[1] end,
+        fill = function(level, guid) FillChoices(level, guid, choice) end }
+end
+
 -- A bot's menu and my own: { heading, command, ... }
 local ACTIONS = {
     { "Movement",
@@ -224,6 +272,7 @@ local ACTIONS = {
         { "summon", "Summon to Me", "Teleport to where I am." },
         { "formation", "Formation", "Choose where it moves around me.", fill = function(...) FillFormations(...) end },
     },
+    CLASS_ACTIONS,
     { "Combat",
         { "role", "Role", "Choose what it does in a fight.",
             when = function(guid) return guid ~= 0 and RoleSet(guid) ~= nil end,
@@ -513,6 +562,18 @@ function FillRoles(level, guid)
     for _, role in ipairs(ROLES[RoleSet(guid)]) do Add(level, LABELS[role][1], LABELS[role][2], PickRole, guid, role) end
 end
 
+local function PickChoice(choice, guid, name)
+    for _, state in ipairs(choice[4]) do Strategy(guid, state, 1, name) end
+    CloseDropDownMenus()
+end
+
+local function OnChoice(_, pick, name) PickChoice(pick[1], pick[2], name) end
+
+function FillChoices(level, guid, choice)
+    local pick = { choice, guid }
+    for i = 5, #choice do Add(level, choice[i][2], nil, OnChoice, pick, choice[i][1]) end
+end
+
 local function PickSpec(_, guid, name)
     Tell(guid, "talents spec " .. name)
     CloseDropDownMenus()
@@ -551,7 +612,7 @@ local function AddActions(guid)
         for i = 2, #group do
             local command = group[i]
             if Applies(command, guid) then
-                if not titled then Add(2, group[1]) end
+                if not titled then Add(2, group == CLASS_ACTIONS and className or group[1]) end
                 titled = true
                 if command.fill then
                     AddSubmenu(2, command[2], command[3], command.fill, guid)
@@ -653,8 +714,7 @@ local function Offer(unit, fill)
 
     if flags > 0 then
         if fill then
-            local _, token = UnitClass(unit)
-            class = token
+            className, class = UnitClass(unit)
             if Has(flags, 1) then AddActions(guid) end
             if Has(flags, 2) then Add(2, "Dismiss Bot", ROSTER.remove[2], OnRoster, "remove", guid) end
         end

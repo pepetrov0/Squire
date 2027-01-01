@@ -3,7 +3,8 @@ SQUIRE MENUS
 
 Every unit menu gets one "Squire >" entry, first below the name; everything is
 inside it: one flat list, one click each, no dialogs. The further submenus are
-Formation, Role and Specialization.
+Formation, Role, Specialization
+and the class choices.
 
 
   A bot                        Me, as leader               [Name] = heading
@@ -14,7 +15,9 @@ Formation, Role and Specialization.
   | Fall Back                | | Add <character>          |
   | Summon to Me             | | Dismiss <bot>        (d) |
   | Formation >          (k) | | Dismiss All          (e) |
-  | [Combat]                 | +--------------------------+
+  | [<Class>]            (l) | +--------------------------+
+  | <choice> >               |
+  | [Combat]                 |
   | Role >               (j) |
   | Heal Me First        (a) |
   | [Recovery]               |  Enemy target      Friendly NPC
@@ -45,6 +48,8 @@ Formation, Role and Specialization.
       has no Role entry
   (k) Loose (the default), Near, Follow Leader, Queue, Line, Circle, Arrow,
       Shield, Far
+  (l) one bot only, headed by its class name: see CLASS. A class without
+      choices has no heading
 
 Solo, my own menu has only the "Manage" section, without recommended settings. Target entries send every bot.
 An NPC entry shows only if the NPC has that service; with none, no Squire entry.
@@ -60,6 +65,21 @@ Deletes the bot's saved settings ("reset botAI"), then turns on:
   tanks     grab enemies
   healers   save mana, dispel and cure
   others    assist on target, watch threat
+
+
+CLASS
+-----
+
+The bot keeps up its pick. The menu does not show the current one.
+
+  hunter    Aspect: Hawk, Pack, Wild
+  mage      Armor: Molten, Mage
+  paladin   Blessing: Kings, Might, Wisdom, Sanctuary
+            Aura: Devotion, Retribution, Concentration, Crusader, and the
+            three resistances
+  shaman    Earth, Fire, Water and Air Totem
+  warlock   Soulstone: Itself, Me, Tank, Healer
+            Demon, Curse, Weapon Stone
 
 
 ROLE
