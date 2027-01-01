@@ -61,7 +61,7 @@ local function Guid(unit)
     return value
 end
 
-local FillFormations, FillSpecs, FillRoles, FillChoices, FillHealers, FillQuests -- defined below
+local FillFormations, FillSpecs, FillRoles, FillChoices, FillHealers, FillQuests, FillBosses, FillPullModes -- defined below
 local class, className -- of the bot whose menu is open, such as "PALADIN", "Paladin"
 
 local function Tell(guid, command) SquireSend("cmd " .. guid .. " 0 " .. command) end
@@ -414,6 +414,60 @@ for _, choice in ipairs(CHOICES) do
         fill = function(level, guid) FillChoices(level, guid, choice) end }
 end
 
+-- mod-dungeon-clear, spoken to directly, see the protocol. Its state is the last "STATUS" it sent, and
+-- without one, as on a server that lacks it, nothing is offered.
+local inDungeon = false
+local run = {} -- tank (its name), on, paused, boss (the next one's name), pull (the mode)
+local bosses, incomingBosses = {}, nil -- { entry, name, status }
+
+local function Dungeon(command)
+    if SquireReady and inDungeon then
+        SendAddonMessage("DC", "CMD\t" .. command, GetNumRaidMembers() > 0 and "RAID" or "PARTY")
+    end
+end
+
+-- "addon" keeps its reply out of the companion addon's chat. It answers in order, so this reads the result.
+local function DungeonDo(command)
+    Dungeon(command)
+    Dungeon("status\taddon")
+    CloseDropDownMenus()
+end
+
+-- A when(): the menu is of the bot tank leading the clear, in the given state.
+local function Clearing(test)
+    return function(guid)
+        return inDungeon and guid ~= 0 and Name(guid) == run.tank and Has(Flags(guid), 4) and test()
+    end
+end
+local Off = Clearing(function() return not run.on end)
+local On = Clearing(function() return run.on end)
+local Running = Clearing(function() return run.on and not run.paused end)
+local Paused = Clearing(function() return run.on and run.paused end)
+
+local function DungeonMessage(message, sender)
+    if strfind(message, "^STATUS\t") then
+        if not (UnitInParty(sender) or UnitInRaid(sender)) then return end
+        local on, boss, state = strmatch(message, "^STATUS\t(%d)\t%d+\t([^\t]*)\t[^\t]*\t%d+\t([^\t]*)")
+        if on then
+            run.tank, run.on, run.paused, run.boss = sender, on == "1", state == "paused", boss
+            run.pull = tonumber(strmatch(message, "\t(%d)\t%d$"))
+        end
+    elseif sender ~= run.tank then
+        local err = strmatch(message, "^ERROR\t(.+)$")
+        if err and sender == UnitName("player") then SquireLog(err) end
+    elseif message == "BOSS_START" then
+        incomingBosses = {}
+    elseif message == "BOSS_END" then
+        bosses, incomingBosses = incomingBosses or bosses, nil
+    elseif incomingBosses then
+        local entry, name, status = strmatch(message, "^BOSS\t(%d+)\t[^\t]*\t([^\t]*)\t(%a+)")
+        -- Events and objectives are listed too, but are not bosses to go to.
+        if entry and not strfind(name, "^Event: ") and not strfind(name, "^Objective: ") then
+            incomingBosses[#incomingBosses + 1] = { entry, name, status }
+        end
+    end
+end
+
 -- A bot's menu and my own: { heading, command, ... }
 local ACTIONS = {
     { "Movement",
@@ -453,6 +507,23 @@ local ACTIONS = {
         { "maintenance", "Maintenance", "Restock, repair and catch up on upkeep, if the server allows it." },
         { "specs", "Specialization", "Switch to one of the premade specs for its class.",
             when = function(guid) return guid ~= 0 end, fill = function(...) FillSpecs(...) end },
+    },
+    { "Dungeon",
+        { "dc on", "On", "Lead the group through the dungeon.", when = Off,
+            run = function() DungeonDo("on") end },
+        { "dc off", "Off", "Stop clearing the dungeon.", when = On, run = function() DungeonDo("off") end },
+        { "dc pause", "Pause", "Hold here, keeping the progress.", when = Running,
+            run = function() DungeonDo("pause\tpause") end },
+        { "dc resume", "Resume", "Carry on with the clear.", when = Paused,
+            run = function() DungeonDo("pause\tresume") end },
+        { "dc go", "Go", "Head for a boss.", when = On, fill = function(...) FillBosses(...) end },
+        { "dc pull", "Pull Mode", "Choose how the tank takes on each pack.", when = On,
+            fill = function(...) FillPullModes(...) end },
+        { "dc skip", "Skip", "Leave out the next boss or event.", when = On,
+            run = function()
+                Confirm(format("Skip %s?", run.boss ~= "None" and run.boss or "the next step"),
+                    function() DungeonDo("skip") end)
+            end },
     },
     { "Manage",
         { "reset botAI", "Use Recommended Settings",
@@ -519,11 +590,25 @@ events:RegisterEvent("PARTY_MEMBERS_CHANGED")
 events:RegisterEvent("RAID_ROSTER_UPDATE")
 events:RegisterEvent("PLAYER_TARGET_CHANGED")
 events:SetScript("OnEvent", function(_, event, prefix, message, _, sender)
-    if event == "PLAYER_TARGET_CHANGED" then
+    if event == "PLAYER_ENTERING_WORLD" then
+        -- The tank speaks up on its own, so listen for as long as I am in a dungeon.
+        local _, kind = IsInInstance()
+        inDungeon = kind == "party" or kind == "raid"
+        wipe(run)
+        wipe(bosses)
+        if inDungeon then
+            events:RegisterEvent("CHAT_MSG_ADDON")
+        elseif pending == 0 then
+            events:UnregisterEvent("CHAT_MSG_ADDON")
+        end
+        RequestSoon()
+    elseif event == "PLAYER_TARGET_CHANGED" then
         wipe(services)
         AskServices()
     elseif event ~= "CHAT_MSG_ADDON" then
         RequestSoon()
+    elseif prefix == "DC" then
+        if inDungeon then DungeonMessage(message, sender) end
     elseif prefix ~= "SQUIRE" or sender ~= UnitName("player") then
         return
     elseif message == "bots" then
@@ -539,6 +624,7 @@ events:SetScript("OnEvent", function(_, event, prefix, message, _, sender)
             wipe(marks)
             if not had then AskServices() end -- a target picked before I had bots
             if applying then FinishRecommend() end
+            if EachBot(Tank) then Dungeon("status\taddon") end
         elseif message == "specs end" and specs then
             specNames[specs[1]] = specs[2]
             Refill(specs[1])
@@ -551,7 +637,7 @@ events:SetScript("OnEvent", function(_, event, prefix, message, _, sender)
         pending = pending - 1
         if pending <= 0 then
             pending = 0
-            events:UnregisterEvent("CHAT_MSG_ADDON")
+            if not inDungeon then events:UnregisterEvent("CHAT_MSG_ADDON") end
         end
     elseif strmatch(message, "^specs %d+ %d+$") then
         specs = { tonumber(strmatch(message, "%d+")), { pve = {}, pvp = {} } }
@@ -845,6 +931,32 @@ function FillQuests(level, guid)
     for _, quest in ipairs(list) do AddSubmenu(level, quest[3], nil, FillQuest, { guid, quest }) end
 end
 
+local function GoTo(_, entry) DungeonDo("go\t" .. entry) end
+
+function FillBosses(level)
+    for _, boss in ipairs(bosses) do
+        local entry, name, status = boss[1], boss[2], boss[3]
+        if status ~= "dead" then
+            Add(level, status == "skipped" and name .. " (skipped)" or name, nil, GoTo, entry)
+        end
+    end
+end
+
+-- { mod-dungeon-clear's name, label, help }, in the order of its numbers from 0
+local PULL_MODES = {
+    { "off", "Leeroy", "Walk into each pack and fight where it stands." },
+    { "on", "Advanced", "Pull every pack back to a camp." },
+    { "dynamic", "Dynamic", "Decide pack by pack." },
+}
+
+local function PickPull(_, mode) DungeonDo("pull\t" .. mode) end
+
+function FillPullModes(level)
+    for i, mode in ipairs(PULL_MODES) do
+        Add(level, mode[2], mode[3], PickPull, mode[1], nil, run.pull == i - 1)
+    end
+end
+
 function FillSpecs(level, guid)
     local names = specNames[guid]
     if not names then
@@ -1031,6 +1143,10 @@ hooksecurefunc("UnitPopup_ShowMenu", function(_, _, unit)
     wipe(specNames)
     wipe(questLists)
     if unit then Request() end -- for the next time a menu opens
+    if unit and run.tank and UnitName(unit) == run.tank then
+        Dungeon("status\taddon")
+        Dungeon("bosses\taddon") -- in before the mouse reaches Go
+    end
     if unit == "target" then AskServices() end
 end)
 

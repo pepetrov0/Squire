@@ -108,6 +108,7 @@ function env.loadMenu()
     UnitIsDead, UnitIsGhost = nop, nop
     DEFAULT_CHAT_FRAME = { AddMessage = nop }
     UnitExists, UnitCanAttack, UnitPlayerControlled = nop, nop, nop
+    IsInInstance = nop
     -- The client's dropdown lists, reduced to what the menus touch.
     UIDROPDOWNMENU_MAXBUTTONS, UIDROPDOWNMENU_BUTTON_HEIGHT = 60, 16
     GetScreenWidth = function() return 1024 end

@@ -92,6 +92,33 @@ An immediate `cmd` skips the queue and does not delay later ones. The bot still 
 
 `reset` is not a chat command: it takes effect at once, before any `cmd` sent after it, and the bot does not answer it in chat.
 
+## mod-dungeon-clear
+
+Optional. The addon talks to [mod-dungeon-clear](https://github.com/jrad7/mod-dungeon-clear) itself, over that module's own addon messages (prefix `DC`); mod-squire is not involved and the Squire protocol version does not cover them. The module checks who may command its tank.
+
+The addon sends `CMD<TAB>command` on `RAID` in a raid and `PARTY` otherwise, only in a dungeon or raid:
+
+| Command | Effect |
+|---------|--------|
+| `status<TAB>addon` | The tank leading the clear sends `STATUS`. |
+| `bosses<TAB>addon` | It sends `BOSS_START`, a `BOSS` per row, `BOSS_END`. |
+| `on`, `off`, `skip` | Start, stop, leave out the next boss or event. |
+| `pause<TAB>pause`, `pause<TAB>resume` | Hold, carry on. |
+| `go<TAB>entry` | Head for that boss. |
+| `pull<TAB>off\|on\|dynamic` | Pull mode: Leeroy, Advanced, Dynamic. |
+
+`addon` keeps the reply free of the chat lines meant for the module's companion addon. The addon follows every command but the first two with `status`.
+
+What it reads, sent by the tank (`ERROR` by the player), fields separated by tabs:
+
+| Message | Fields used |
+|---------|-------------|
+| `STATUS enabled entry boss stall skipped state detail pull decision` | `enabled` (`1` or `0`), `boss` (the next one, or `None`), `state` (`paused` or anything else), `pull` (`0` to `2`, in the order above). |
+| `BOSS entry order name status ...` | `status` is `alive`, `dead`, `skipped` or `missing`. Rows named `Event: ...` or `Objective: ...` are left out. |
+| `ERROR text` | Printed to chat. |
+
+The addon asks for `status` when the roster arrives with a tank in it, and asks for both when that tank's menu opens. The module also sends them on its own as the run changes. Without any `STATUS`, nothing is offered.
+
 ## Numbering
 
 | Name | Meaning |

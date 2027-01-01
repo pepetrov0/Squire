@@ -4,8 +4,8 @@ SQUIRE MENUS
 Every unit menu gets one "Squire >" entry, first below the name; everything is
 inside it: one flat list, one click each. Unstuck, Use
 Recommended Settings and a specialization change ask for confirmation. The further submenus are
-Formation, Role, Specialization
-and the class choices.
+Formation, Role, Specialization,
+the class choices, Quests, Go and Pull Mode.
 
 
   A bot                        Me, as leader               [Name] = heading
@@ -70,6 +70,19 @@ and the class choices.
 
 Solo, my own menu has only the "Manage" section, without recommended settings. Target entries send every bot.
 An NPC entry shows only if the NPC has that service; with none, no Squire entry.
+
+
+DUNGEON
+-------
+
+Needs mod-dungeon-clear on the server. In a dungeon or raid, the menu of the bot tank leading the
+clear has a [Dungeon] heading above [Manage]. While the clear is off it holds only "On". While on:
+
+  Off
+  Pause, or Resume while paused
+  Go >         the bosses not yet dead, skipped ones marked
+  Pull Mode >  Leeroy, Advanced, Dynamic
+  Skip         the next boss or event, asks first
 
 
 USE RECOMMENDED SETTINGS
