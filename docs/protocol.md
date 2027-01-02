@@ -2,7 +2,7 @@
 
 How the addon (`Squire/`) and the module (`mod-squire/`) talk. **Any change to a message, its fields or its rules must update this file in the same change.**
 
-Code: `Squire/Version.lua` (`SquireSend`), `Squire/Trade.lua` (`OnMessage`), `Squire/Menu.lua` and `mod-squire/src/mod_squire.cpp` (`Handle`, `SendInventory`, `UseItem`, `SellItem`, `SendNpc`, `RequestBots`, `SendBots`, `SendStrategies`, `SendSpecs`, `ActiveSpec`, `SendQuests`, `Reset`, `CommandBots`).
+Code: `Squire/Version.lua` (`SquireSend`), `Squire/Trade.lua` (`OnMessage`), `Squire/Menu.lua`, `Squire/Spellbook.lua` and `mod-squire/src/mod_squire.cpp` (`Handle`, `SendSpells`, `SendCooldowns`, `UpdateActions`, `SendInventory`, `UseCommand`, `SendNpc`, `RequestBots`, `SendBots`, `SendStrategies`, `SendSpecs`, `ActiveSpec`, `SendQuests`, `Reset`, `CommandBots`).
 
 ## Transport
 
@@ -20,7 +20,7 @@ Addon messages only, never visible chat. The prefix is `SQUIRE`. A message trave
 
 ## Payload format
 
-A verb, then space-separated decimal integers. The only text is the command that ends a `cmd` message, the name or title that ends a `bot`, `spec`, `quest`, `active` or `formation` message, and the state and strategy list of a `has` message.
+A verb, then space-separated decimal integers. The only text is the command that ends a `cmd` message, the name or title that ends a `bot`, `spec`, `quest`, `active`, `tab` or `formation` message, and the state and strategy list of a `has` message.
 
 ## Version
 
@@ -100,14 +100,39 @@ These work outside a trade, on a bot the player may command, named by `guid`. `b
 |---------|--------|
 | `sort <guid>` | Merge the bot's partial stacks and order the items in its backpack and ordinary bags by type, quality and name. Quivers and other special bags are left alone. It can be sent at any time: nothing is moved while the bot has an item in a trade slot. Sorted or not, the module then sends the bags, as an [inventory reply](#trade-module-to-addon), if the player is watching that bot or trading with it. The addon sends it just before `watch` when "Bags" is picked, and each time a trade partner's bags appear. |
 | `watch <guid>` | Show the player that bot's bags: reply at once with an [inventory reply](#trade-module-to-addon), then send it again, checked once a second, whenever they have changed. Replaces any earlier watch. `watch 0` ends it. |
-| `use <guid> <bag> <slot> <itemId>` | What a right click does in one's own bags: ammo is set, equippable items (bags included) are equipped, containers and gifts are opened, anything else gets `u <item>` as a playerbots command. |
-| `sell <guid> <bag> <slot> <itemId>` | Sell that stack to the player's target, which must be a vendor the bot is in reach of. |
+| `use <guid> <bag> <slot> <itemId>` | What a right click does in one's own bags, as a playerbots command: equippable items (ammo and bags included) get `e <item>`, containers with loot get `open items`, which opens whichever it finds first, anything else gets `u <item>`. A wrapped gift is refused, as no command unwraps. |
+| `sell <guid> <bag> <slot> <itemId>` | `s <item>`, which sells **every stack** of that item to a vendor in the bot's reach. Refused unless there is one. |
 
-`use` and `sell` do nothing if the slot no longer holds `itemId` or the bot is trading. Neither is acknowledged: half a second later the module sends the bags, changed or not, and the addon colors its greyed items again. A bot slower than that shows its change with a later check.
+`use` and `sell` do nothing if the slot no longer holds `itemId` or the bot is trading.
+
+The module changes nothing in the bot's bags itself. Commands name items by id, so playerbots may act on any copy: the addon greys every copy, asks first if they differ, and asks before selling more than one stack.
+
+### Answers
+
+The addon greys an item when it sends `use`, `sell`, `item` or `cast` for it. Each of these is answered with exactly one `done <guid> <bag> <slot>` or `undone <guid> <bag> <slot> [<reason> [<number>]]`, after an [inventory reply](#trade-module-to-addon), and the item stays grey until then, whatever bags arrive in between. A new request for a slot replaces the one waiting on it, and `version` drops them all. `sort` answers what it interrupts with `undone`, without bags first.
+
+Playerbots reports no result, so the module looks twice a second at what the bot shows. An action is over when:
+
+- **Done:** one of its spells was cast (the item's use spells, or the one `cast` names), or a stack of the item left, changed count or was offered, or, for `use`, the item went on cooldown or was set as ammo. For `open items` any container counts. While the bot is casting one of the spells or has loot open, it is not over yet.
+- **Undone:** the cast was cancelled or failed, or nothing began within 3 seconds, counted from when the bot is neither casting nor sitting to eat or drink, as it takes commands only then; or the bot went or may no longer be commanded. Its reason is `nothing`. A refusal gives its own.
+
+Nothing waits longer than 60 seconds. The addon gives up after 75, in case an answer is lost.
 
 A watch also ends with a `version` message, or when the player or the bot logs out.
 
 The addon sends `watch` when the bot menu's "Bags" is picked, and `watch 0` when the player's own bags close or a trade starts. After a trade it watches the partner if the player's own bags are open. It sends `sell` instead of `use` while the merchant window is open. A snapshot is ignored unless its `bags <guid>` names the bot being viewed, or in a trade the partner.
+
+## Bot spellbook
+
+These work outside a trade, on a bot the player may command.
+
+| Payload | Effect |
+|---------|--------|
+| `spells <guid>` | Reply with `spells <guid>`, the spells the bot's own spellbook would list (so no crafting recipes, and only the highest rank of each), and `spells end`. No spells if the player may not command the bot. Each is `spell <id> <line> <flags>`: `line` is the class skill line it is filed under, `0` for none, and `flags` is `1` (not cast: passive, or only opens a profession window) plus `2` (cast on an item) plus `4` (cast on a unit or a place). Before the first spell of a line comes `tab <line> <name>`. |
+| `cooldowns <guid>` | Watch that bot's cooldowns: reply at once with `cooldowns <guid>`, `clock <ms>` as in an [inventory reply](#trade-module-to-addon), a `cooldown <id> <end> <duration>` for each of its spells on cooldown (`end` on the `clock` scale, `duration` in milliseconds), and `cooldowns end`, then send that again, checked once a second, when one begins, or ends or moves ahead of time. Replaces any earlier watch. `cooldowns 0` ends it, as do `version` and either logging out. The addon sends it when the book opens and closes. |
+| `cast <guid> <bag> <slot> <itemId> <spell>` | `cast <spell> <item>`, if it is an active spell of the bot's that targets items, then [answered](#answers). The slot need not change, so only the cast counts. |
+
+The addon sends `spells` each time the book is opened, and shows as General the lines it has no tab icon for. A click casts with `cmd <guid> 0 cast <id>`, which playerbots puts on the player's target, or on the bot without one. The addon appends ` on <bot name>` for a spell without flag `4`. The bot says in chat what it casts, or why not. For flag `2` the addon instead sends `cast` for the next item clicked in the bot's [bags](#bot-bags).
 
 ## mod-dungeon-clear
 
@@ -150,16 +175,12 @@ The keyring and bank are not covered. Money is always in copper.
 | Payload | Effect |
 |---------|--------|
 | `inv` | Reply with the bot's inventory. |
-| `item <bag> <slot>` | Toggle that item in the trade, see below. If nothing moves, an empty slot included, reply with the bot's inventory. |
+| `item <bag> <slot>` | Offer that item, with `t <item>`, then [answer](#answers). An item already offered is `undone`: no command takes one back out. |
 | `gold <copper>` | Set the gold the bot offers. Ignored if `0` or more than the bot has. |
 
-`item` acts on exactly the clicked slot, without a playerbots command:
+`item` goes by item id, so playerbots may offer another copy. It puts a bound item in the "will not be traded" slot, and offers nothing if all six slots are taken.
 
-- **Item already offered:** its trade slot is cleared.
-- **Tradeable item:** placed in the first free trade slot. Nothing moves if all six are taken.
-- **Bound item:** placed in the "will not be traded" slot, replacing what is there.
-
-`gold` sets the bot's offered gold directly, replacing any earlier amount, without a playerbots command.
+`gold` sets the bot's offered gold, replacing any earlier amount, with `t <gold>g<silver>s<copper>c`.
 
 ## Trade: module to addon
 
@@ -178,9 +199,9 @@ One inventory reply is a sequence, in this order:
 | `bags <guid>` | The bot's low GUID. |
 | `money <copper>` | The bot's total money, not the amount offered. |
 | `bag <bag> <size> <bagItemId>` | `bagItemId` is `0` for the backpack. |
-| `item <bag> <slot> <itemId> <count> <enchantId> <gem1> <gem2> <gem3> <randomPropertyId> <suffixFactor> <offered> <openable> <bound>` | `gem1` to `gem3` are the socket enchantment ids, `0` if empty. `randomPropertyId` can be negative. `offered` is `1` if the item is in the trade, else `0`. `openable` is `1` if a right click opens it (a container with loot, or a wrapped gift), else `0`; clams open by a spell, so the addon lists those itself. `bound` is `1` if the item is soulbound, else `0`. |
-| `done <bag> <slot>` | What was asked of the item in that slot has happened: a `use` or `sell` (within 12 seconds the item left the slot, became another item as a gift does, lost count, went on cooldown or was set as ammo), or an `item` that moved into or out of the trade. The addon plays the click's sound then, so nothing is heard for what did not happen. |
-| `fail <reason> [<number>]` | A `use` or `sell` was refused; the bags still follow. Reasons: `gone` (the slot no longer holds that item), `dead`, `vendor` (the player's target is no vendor the bot can reach), `unsellable`, `combat`, `moving`, `cooldown`, `locked`, `level <required>`, `equip <InventoryResult>`. The addon words them and shows them as an error. |
+| `item <bag> <slot> <itemId> <count> <enchantId> <gem1> <gem2> <gem3> <randomPropertyId> <suffixFactor> <offered> <openable> <bound>` | `gem1` to `gem3` are the socket enchantment ids, `0` if empty. `randomPropertyId` can be negative. `offered` is `1` if the item is in the trade, else `0`. `openable` is `1` for a container with loot, `2` for a wrapped gift, else `0`; clams open by a spell, so the addon lists those itself. `bound` is `1` if the item is soulbound, else `0`. |
+| `done <guid> <bag> <slot>` | What was asked of the item in that slot of that bot has happened, see [Answers](#answers); for `item`, it is now offered. The addon plays the click's sound then, so nothing is heard for what did not happen. |
+| `undone <guid> <bag> <slot> [<reason> [<number>]]` | It did not happen. The addon colors the item again and, given a reason, words it and shows it as an error. A `use` or `sell` that is refused gives `gone` (the slot no longer holds that item), `dead`, `vendor` (the bot has no vendor in reach), `unsellable`, `combat`, `moving`, `cooldown`, `locked`, `level <required>`, `equip <InventoryResult>` or `wrapped`; a command that showed no effect gives `nothing`. |
 | `cd <bag> <slot> <end> <duration>` | The cooldown ends at `end`, on the `clock` scale, and lasts `duration` milliseconds in all. An ending that has not moved is sent unchanged, so a running cooldown does not count as a change to the bags. |
 | `end` | |
 
@@ -198,7 +219,7 @@ The addon applies a snapshot only when `end` arrives. A new `money` discards an 
 | `TRADE_TARGET_ITEM_CHANGED` | Send `inv` on the next frame, once however many changes that frame had. This is how the result of `item` shows up. |
 | `TRADE_CLOSED` | With the player's bags open, keep showing the partner's and [`watch`](#bot-bags) it. Otherwise discard the snapshot. |
 
-The module sends nothing unprompted except a watched bot's changed [bags](#bot-bags). It does not check whether bags are open; showing them is the addon's job.
+The module sends nothing unprompted except a watched bot's changed [bags](#bot-bags) and [cooldowns](#bot-spellbook). It does not check whether bags are open; showing them is the addon's job.
 
 ## Example
 
@@ -207,7 +228,7 @@ One session using every message. The player (GUID 1) leads a group with two bots
 ```
 -- Login
 addon  -> version
-module -> version 1012
+module -> version 1013
 
 -- Roster
 addon  -> bots
@@ -279,10 +300,29 @@ module -> item 0 1 6948 1 0 0 0 0 0 0 0 0 1
 module -> cd 0 1 1800000600000 1800000   (10 of its 30 minutes left)
 module -> end
 addon  -> use 2 0 1 6948
-module -> bags 2                     (half a second later; the same messages follow)
+module -> bags 2                     (the same messages follow)
+module -> done 2 0 1                 (on cooldown now)
 addon  -> sell 2 0 2 2589
 module -> bags 2
+module -> done 2 0 2
 addon  -> watch 0
+
+-- Mender's spellbook: a heal on the player's target, then an enchant on an item
+addon  -> spells 3
+module -> spells 3
+module -> tab 56 Holy
+module -> spell 2050 56 4            (Lesser Heal)
+module -> spell 1804 0 2             (Pick Lock, under General)
+module -> spells end
+addon  -> cooldowns 3
+module -> cooldowns 3
+module -> clock 1800000000000
+module -> cooldown 2050 1800000004000 10000    (4 of 10 seconds left)
+module -> cooldowns end
+addon  -> cmd 3 0 cast 2050
+addon  -> cast 3 0 2 2589 1804
+module -> bags 3                      (when the cast ends)
+module -> done 3 0 2
 
 -- Trade with Tanky, who has 15g 75s 79c and a Hearthstone
 addon  -> inv
@@ -293,6 +333,8 @@ module -> bag 0 16 0
 module -> item 0 1 6948 1 0 0 0 0 0 0 0 0 1
 module -> end
 addon  -> item 0 1
+module -> bags 2                     (the same messages as below)
+module -> done 2 0 1
 addon  -> inv                        (after TRADE_TARGET_ITEM_CHANGED)
 module -> bags 2
 module -> clock 1800000000000

@@ -11,7 +11,7 @@ Squire is a WoW addon plus an AzerothCore module that brings [mod-playerbots](ht
 | `docs/` | Project docs |
 | `tools/` | `item_data.py` generates `Squire/ItemSounds.lua`; don't edit it by hand |
 
-Test the addon from the repo root with `lua5.1 tests/trade_test.lua`, `lua5.1 tests/menu_test.lua`, `lua5.1 tests/version_test.lua` and `lua5.1 tests/perf_test.lua` (memory and CPU budgets). The module has no tests; it compiles as part of the AzerothCore build.
+Test the addon from the repo root with `lua5.1 tests/trade_test.lua`, `lua5.1 tests/menu_test.lua`, `lua5.1 tests/version_test.lua`, `lua5.1 tests/spellbook_test.lua` and `lua5.1 tests/perf_test.lua` (memory and CPU budgets). The module has no tests; it compiles as part of the AzerothCore build.
 
 Deploy by copying, never symlinking:
 
@@ -23,7 +23,7 @@ rsync -a --delete mod-squire/ "$AZEROTHCORE_DIR/modules/mod-squire/"
 ## Rules
 
 - Extend the Blizzard UI. Add a standalone window only when no existing frame can reasonably hold the feature.
-- The module is request/reply, except that it sends a watched bot's bags when they change: it reports server data and passes commands through. Decisions about what to send and show belong in the addon.
+- The module is request/reply, except that it sends a watched bot's bags and cooldowns when they change: it reports server data and passes commands through. Decisions about what to send and show belong in the addon.
 - mod-playerbots owns bot behaviour. Squire controls it; it does not reimplement it.
 - Don't patch AzerothCore core or mod-playerbots from this repo.
 - Check the 3.3.5a API before using a Lua function or frame: most online docs describe newer clients.

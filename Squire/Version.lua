@@ -5,9 +5,12 @@ local WAIT = 10 -- seconds for a reply
 SquireReady = false -- the other files send nothing and add nothing to menus until it is true
 
 -- Bumped on every breaking protocol change, together with the module's.
-local mine = 1012
+local mine = 1013
 
 function SquireLog(msg) DEFAULT_CHAT_FRAME:AddMessage(TAG .. " " .. msg) end
+function SquireError(text) UIErrorsFrame:AddMessage(text, 1, 0.1, 0.1) end
+-- The GetTime() a cooldown began: `ends` and `clock` are the server's milliseconds, `duration` is in seconds.
+function SquireCooldownStart(ends, duration, clock) return GetTime() - (duration - (ends - clock) / 1000) end
 
 local waiting = {}
 

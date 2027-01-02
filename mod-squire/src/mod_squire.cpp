@@ -25,8 +25,11 @@
 #include "StringFormat.h"
 #include "TradeData.h"
 #include "WorldSession.h"
+#include <atomic>
 #include <list>
 #include <map>
+#include <mutex>
+#include <set>
 #include <sstream>
 #include <tuple>
 #include <vector>
@@ -34,7 +37,7 @@
 namespace
 {
 std::string const PREFIX = "SQUIRE\t";
-uint32 const VERSION = 1012; // of the protocol; the addon refuses any other, so bump both together
+uint32 const VERSION = 1013; // of the protocol; the addon refuses any other, so bump both together
 
 void Send(Player* player, std::string const& message)
 {
@@ -123,10 +126,10 @@ void SendClock(Player* player)
     Send(player, "clock " + std::to_string(EpochMs(GameTime::GetSystemTime())));
 }
 
-// Whether a right click opens it: a container with loot, or a wrapped gift.
-bool Openable(Item* item)
+// A container with loot, which playerbots can open.
+bool HasLoot(Item* item)
 {
-    return item->GetTemplate()->HasFlag(ITEM_FLAG_HAS_LOOT) || item->IsWrapped();
+    return item->GetTemplate()->HasFlag(ITEM_FLAG_HAS_LOOT);
 }
 
 // The messages of one inventory reply.
@@ -154,59 +157,12 @@ std::vector<std::string> Inventory(Player* bot)
                 item->GetEnchantmentId(SOCK_ENCHANTMENT_SLOT), item->GetEnchantmentId(SOCK_ENCHANTMENT_SLOT_2),
                 item->GetEnchantmentId(SOCK_ENCHANTMENT_SLOT_3), item->GetItemRandomPropertyId(),
                 item->GetItemSuffixFactor(), uint32(trade && trade->HasItem(item->GetGUID())),
-                uint32(Openable(item)), uint32(item->IsSoulBound())));
+                item->IsWrapped() ? 2u : uint32(HasLoot(item)), uint32(item->IsSoulBound())));
             AddCooldown(messages, bot, item->GetTemplate(), bag, slot);
         }
     }
     messages.push_back("end");
     return messages;
-}
-
-// Whether the item went into the trade or out of it.
-bool ToggleItem(Player* bot, uint32 bag, uint32 slot)
-{
-    Item* item = ItemAt(bot, bag, slot);
-    TradeData* trade = bot->GetTradeData();
-    if (!item || !trade)
-        return false;
-
-    // Items are placed directly, not with "t": it picks by item id, so it could act on another stack.
-    TradeSlots const offered = trade->GetTradeSlotForItem(item->GetGUID());
-    if (offered != TRADE_SLOT_INVALID)
-    {
-        WorldPacket packet(CMSG_CLEAR_TRADE_ITEM, 1);
-        packet << uint8(offered);
-        bot->GetSession()->HandleClearTradeItemOpcode(packet);
-        return true;
-    }
-
-    // Same check as the core, which cancels the trade for a bound item in a traded slot.
-    uint8 target = TRADE_SLOT_NONTRADED;
-    if (item->CanBeTraded(false, true))
-    {
-        target = 0;
-        while (target < TRADE_SLOT_TRADED_COUNT && trade->GetItem(TradeSlots(target)))
-            ++target;
-
-        if (target == TRADE_SLOT_TRADED_COUNT)
-            return false;
-    }
-
-    WorldPacket packet(CMSG_SET_TRADE_ITEM, 3);
-    packet << target << uint8(item->GetBagSlot()) << uint8(item->GetSlot());
-    bot->GetSession()->HandleSetTradeItemOpcode(packet);
-    return trade->GetTradeSlotForItem(item->GetGUID()) != TRADE_SLOT_INVALID;
-}
-
-// Sells to the player's target, which is the vendor whose window they have open. The core checks that the
-// bot is in reach of it.
-void SellItem(Player* player, Player* bot, Item* item)
-{
-    WorldPacket packet(CMSG_SELL_ITEM);
-    packet << player->GetTarget() << item->GetGUID() << uint32(item->GetCount());
-    WorldPackets::Item::SellItem sell(std::move(packet));
-    sell.Read();
-    bot->GetSession()->HandleSellItemOpcode(sell);
 }
 
 // Whether any item is in one of the bot's trade slots, the "will not be traded" one included.
@@ -524,6 +480,153 @@ void SendQuests(Player* player, uint32 guid)
     Send(player, "quests end");
 }
 
+// How the addon is to cast it: 1 not at all, being passive or only opening a profession window, 2 on an item,
+// as an enchant or Pick Lock, 4 on a unit or a place.
+uint32 SpellFlags(SpellInfo const* spell)
+{
+    return (spell->IsPassive() || spell->HasEffect(SPELL_EFFECT_TRADE_SKILL) ? 1 : 0) |
+        (spell->Targets & (TARGET_FLAG_ITEM | TARGET_FLAG_GAMEOBJECT_ITEM) ? 2 : 0) |
+        (spell->NeedsExplicitUnitTarget() || (spell->Targets & TARGET_FLAG_DEST_LOCATION) ? 4 : 0);
+}
+
+// What the bot's spellbook shows: each spell, and the name of each skill line they are filed under.
+void SendSpells(Player* player, uint32 guid)
+{
+    Player* bot = ObjectAccessor::FindPlayerByLowGUID(guid);
+    Send(player, Acore::StringFormat("spells {}", guid));
+    if (CommandableAI(player, bot))
+    {
+        LocaleConstant const locale = player->GetSession()->GetSessionDbcLocale();
+        std::set<uint32> lines;
+        for (auto const& [id, spell] : bot->GetSpellMap())
+        {
+            // Inactive ones are outranked.
+            if (spell->State == PLAYERSPELL_REMOVED || !spell->Active || !(spell->specMask & bot->GetActiveSpecMask()))
+                continue;
+
+            SpellInfo const* info = sSpellMgr->GetSpellInfo(id);
+            // As the client does, leave recipes to the profession window.
+            if (!info || info->HasAttribute(SPELL_ATTR0_DO_NOT_DISPLAY) || info->HasAttribute(SPELL_ATTR0_IS_TRADESKILL))
+                continue;
+
+            // A lower rank can still be active, so the chain is checked too.
+            SpellInfo const* higher = info->GetNextRankSpell();
+            while (higher && !bot->HasSpell(higher->Id))
+                higher = higher->GetNextRankSpell();
+            if (higher)
+                continue;
+
+            uint32 line = 0;
+            auto const bounds = sSpellMgr->GetSkillLineAbilityMapBounds(id);
+            for (auto it = bounds.first; it != bounds.second && !line; ++it)
+                if (SkillLineEntry const* skill = sSkillLineStore.LookupEntry(it->second->SkillLine))
+                    if (skill->categoryId == SKILL_CATEGORY_CLASS)
+                    {
+                        line = skill->id;
+                        if (lines.insert(line).second)
+                        {
+                            char const* name = skill->name[locale];
+                            Send(player, Acore::StringFormat("tab {} {}", line, name && *name ? name : skill->name[0]));
+                        }
+                    }
+
+            Send(player, Acore::StringFormat("spell {} {} {}", id, line, SpellFlags(info)));
+        }
+    }
+    Send(player, "spells end");
+}
+
+struct SpellCooldown
+{
+    int64 end; // ms since 1970
+    int64 duration;
+};
+
+// The stored end of the spell's own cooldown, else of its category's. GetRemainingCooldown only says what is
+// left, which reads a few ms differently from one look to the next.
+SpellHistory::Clock::time_point CooldownEnd(Player* bot, SpellInfo const* info, uint32 category)
+{
+    auto const& stored = bot->GetSpellHistory()->GetSpellCooldowns();
+    auto const own = stored.find(info->Id);
+    if (own != stored.end())
+        return own->second.CooldownEnd;
+
+    // The core's own index of these is private: spells of one family share a category, items apart.
+    SpellHistory::Clock::time_point end;
+    for (auto const& [id, entry] : stored)
+        if (!entry.ItemId && entry.CategoryId == category && entry.CategoryEnd > end)
+            if (SpellInfo const* other = sSpellMgr->GetSpellInfo(id))
+                if (other->SpellFamilyName == info->SpellFamilyName)
+                    end = entry.CategoryEnd;
+
+    return end;
+}
+
+// The bot's spells on cooldown.
+std::map<uint32, SpellCooldown> Cooldowns(Player* bot)
+{
+    std::map<uint32, SpellCooldown> cooldowns;
+    // Category cooldowns are kept here too, so there is nothing to look for in the spells.
+    if (bot->GetSpellHistory()->GetSpellCooldowns().empty())
+        return cooldowns;
+
+    int64 const now = EpochMs(GameTime::GetSystemTime());
+    for (auto const& [id, spell] : bot->GetSpellMap())
+    {
+        if (!spell->Active)
+            continue;
+
+        SpellInfo const* info = sSpellMgr->GetSpellInfo(id);
+        if (!info || !bot->GetSpellHistory()->GetRemainingCooldown(info))
+            continue;
+
+        int32 cooldown = 0, categoryCooldown = 0;
+        uint32 category = 0;
+        SpellHistory::GetCooldownDurations(info, 0, &cooldown, &category, &categoryCooldown);
+        int64 const end = EpochMs(CooldownEnd(bot, info, category));
+        cooldowns[id] = { end, std::max<int64>(end - now, std::max(cooldown, categoryCooldown)) };
+    }
+
+    return cooldowns;
+}
+
+// The bot spellbook each player's addon is showing: whose, and the cooldowns last sent for it.
+struct SpellWatch
+{
+    ObjectGuid bot;
+    std::map<uint32, SpellCooldown> sent;
+};
+std::map<ObjectGuid, SpellWatch> spellWatches; // by player
+
+// Whether one began, or ended or moved ahead of time, since they were sent. One that just ran out does not
+// count, as the addon sees to that itself.
+bool Changed(std::map<uint32, SpellCooldown> const& sent, std::map<uint32, SpellCooldown> const& now)
+{
+    for (auto const& [id, cooldown] : now)
+    {
+        auto const old = sent.find(id);
+        if (old == sent.end() || old->second.end != cooldown.end)
+            return true;
+    }
+
+    int64 const time = EpochMs(GameTime::GetSystemTime());
+    for (auto const& [id, cooldown] : sent)
+        if (cooldown.end > time && !now.count(id))
+            return true;
+
+    return false;
+}
+
+// When each ends, on the "clock" scale, and how long it lasts in all, in milliseconds.
+void SendCooldowns(Player* player, uint32 guid, std::map<uint32, SpellCooldown> const& cooldowns)
+{
+    Send(player, Acore::StringFormat("cooldowns {}", guid));
+    SendClock(player);
+    for (auto const& [id, cooldown] : cooldowns)
+        Send(player, Acore::StringFormat("cooldown {} {} {}", id, cooldown.end, cooldown.duration));
+    Send(player, "cooldowns end");
+}
+
 // What "reset botAI" does, but at once and without a reply in chat.
 void Reset(Player* player, uint32 guid)
 {
@@ -536,53 +639,82 @@ void Reset(Player* player, uint32 guid)
 
 EventProcessor delayed; // run on the world thread, where chat is handled too
 
-// A use or a sale the player has not yet been told went through.
+// Something done to a bot's item that the addon keeps greyed. Each is answered once, with "done" or "undone".
 struct Action
 {
+    ObjectGuid bot;
     uint32 bag, slot;
-    ObjectGuid item;
-    uint32 entry, count;
-    bool use;
-    SpellHistory::Clock::time_point expires;
+    uint32 entry; // 0: "open items", which opens whichever comes first
+    bool use = false;           // a cooldown, or being set as ammo, shows that it happened
+    bool castOnly = false;      // a spell cast on the item, which need not change it
+    std::set<std::tuple<ObjectGuid, uint32, bool>> before; // the stacks it may act on, see Holdings
+    std::vector<uint32> spells; // the casts that do it
+    Milliseconds startBy{}, deadline{};
+    bool started = false, finished = false, cancelled = false;
 };
+std::map<ObjectGuid, std::vector<Action>> actions; // by player
 
 // The bot bags each player's addon is showing: whose, and the messages last sent for them.
 struct Watch
 {
     ObjectGuid bot;
     std::vector<std::string> sent;
-    std::vector<Action> actions;
 };
 std::map<ObjectGuid, Watch> watches; // by player
 Milliseconds const WATCH_INTERVAL(1000);
 
-// Whether the bot shows that the action happened: the item left its slot, became another (an unwrapped gift) or
-// was used up in part, or, used, is now on cooldown or is the bot's ammo.
-bool Happened(Player* bot, Action const& action)
+// How often actions are looked at, and how long one has to show once the bot is free to take the command.
+Milliseconds const ACTION_TIME(500);
+Milliseconds const COMMAND_WINDOW(3000);
+
+// What the spell hooks saw. They run on the map threads, so it is only noted there and read on the world one.
+enum class CastEvent { Started, Finished, Cancelled };
+struct CastNote
 {
-    Item* item = ItemAt(bot, action.bag, action.slot);
-    return !item || item->GetGUID() != action.item || item->GetEntry() != action.entry ||
-        item->GetCount() != action.count ||
-        (action.use && (Cooldown(bot, item->GetTemplate()).first > GameTime::GetSystemTime() ||
-            (item->GetTemplate()->InventoryType == INVTYPE_AMMO &&
-                bot->GetUInt32Value(PLAYER_AMMO_ID) == item->GetEntry())));
+    ObjectGuid caster;
+    uint32 spell;
+    CastEvent event;
+};
+std::mutex castLock;
+std::vector<CastNote> castNotes;
+std::atomic<bool> awaiting{false}; // whether there is an action, so that other casts cost nothing
+
+void Note(Unit* caster, SpellInfo const* spell, CastEvent event)
+{
+    if (!awaiting || !caster || !caster->IsPlayer())
+        return;
+
+    std::lock_guard<std::mutex> lock(castLock);
+    castNotes.push_back({ caster->GetGUID(), spell->Id, event });
 }
 
-// Says "done" for each action that has happened, and forgets those that took too long to.
-void SendDone(Player* player, Player* bot, std::vector<Action>& actions)
+// Each stack of the item the bot has, or with entry 0 of every container with loot: which, how many, and
+// whether it is offered. Playerbots picks items by id, so any of them may be the one it acts on.
+std::set<std::tuple<ObjectGuid, uint32, bool>> Holdings(Player* bot, uint32 entry)
 {
-    for (auto it = actions.begin(); it != actions.end();)
-    {
-        bool const expired = it->expires < GameTime::GetSystemTime();
-        bool const happened = !expired && Happened(bot, *it);
-        if (happened)
-            Send(player, Acore::StringFormat("done {} {}", it->bag, it->slot));
+    std::set<std::tuple<ObjectGuid, uint32, bool>> holdings;
+    TradeData* trade = bot->GetTradeData();
+    for (uint32 bag = 0; bag <= 4; ++bag)
+        for (uint32 slot = 1; slot <= BagSize(bot, bag); ++slot)
+            if (Item* item = ItemAt(bot, bag, slot))
+                if (entry ? item->GetEntry() == entry : HasLoot(item))
+                    holdings.emplace(item->GetGUID(), item->GetCount(), trade && trade->HasItem(item->GetGUID()));
 
-        if (happened || expired)
-            it = actions.erase(it);
-        else
-            ++it;
-    }
+    return holdings;
+}
+
+// Whether the bot shows that the action happened: a stack left, changed or was offered, or, used, the item is
+// now on cooldown or is the bot's ammo.
+bool Happened(Player* bot, Action const& action)
+{
+    if (Holdings(bot, action.entry) != action.before)
+        return true;
+
+    ItemTemplate const* proto = sObjectMgr->GetItemTemplate(action.entry);
+    return action.use && proto &&
+        // Gear can be cooling down before it is equipped, so only for the rest does a cooldown show anything.
+        ((proto->InventoryType == INVTYPE_NON_EQUIP && Cooldown(bot, proto).first > GameTime::GetSystemTime()) ||
+            (proto->InventoryType == INVTYPE_AMMO && bot->GetUInt32Value(PLAYER_AMMO_ID) == action.entry));
 }
 
 // The player's watch on this bot, or nullptr.
@@ -600,49 +732,171 @@ void SendInventory(Player* player, Player* bot, std::vector<std::string> message
         Send(player, message);
 
     if (Watch* watch = Watching(player, bot))
-    {
-        SendDone(player, bot, watch->actions);
         watch->sent = std::move(messages);
-    }
 }
 
-// Sends the watched bags that have changed. No core hook covers every change to a bag, so they are compared.
-void UpdateWatches()
+// The end of an action: the addon colors the item again, and on "done" plays the click's sound.
+void Answer(Player* player, uint32 guid, uint32 bag, uint32 slot, bool done, std::string const& why = "")
 {
-    for (auto it = watches.begin(); it != watches.end();)
+    std::string answer = Acore::StringFormat("{} {} {} {}", done ? "done" : "undone", guid, bag, slot);
+    if (!why.empty())
+        answer += " " + why;
+    Send(player, answer);
+}
+
+// Remembers what to answer for. One already waiting on that slot is replaced.
+void Await(Player* player, Action action)
+{
+    Milliseconds const now = GameTime::GetGameTimeMS();
+    action.startBy = now + COMMAND_WINDOW;
+    action.deadline = now + Milliseconds(60000);
+    if (!action.castOnly)
+        if (Player* bot = ObjectAccessor::FindPlayer(action.bot))
+            action.before = Holdings(bot, action.entry);
+
+    auto& list = actions[player->GetGUID()];
+    std::erase_if(list, [&](Action const& other)
+        { return other.bot == action.bot && other.bag == action.bag && other.slot == action.slot; });
+    list.push_back(std::move(action));
+    awaiting = true;
+}
+
+// Whether it is over, and then whether it was done.
+std::optional<bool> Outcome(Player* bot, Action& action)
+{
+    bool const casting = std::any_of(action.spells.begin(), action.spells.end(),
+        [&](uint32 spell) { return bot->FindCurrentSpellBySpellId(spell) != nullptr; });
+    action.started = action.started || casting;
+
+    auto const done = [&] { return action.finished || (!action.castOnly && Happened(bot, action)); };
+    Milliseconds const now = GameTime::GetGameTimeMS();
+    if (now >= action.deadline)
+        return done();
+
+    // The bot takes a command once it is done casting, or eating and drinking, which it sits for.
+    if (!action.started && (bot->IsNonMeleeSpellCast(false) || bot->IsSitState()))
+        action.startBy = std::max(action.startBy, now + COMMAND_WINDOW);
+
+    // Opening, milling and the like are over once the loot has been taken, which playerbots does a little later.
+    if (casting || bot->GetLootGUID())
+        return std::nullopt;
+
+    if (done())
+        return true;
+
+    // A cast that fails as it ends calls no hook: it started, and now is neither going on nor finished.
+    if (action.cancelled || action.started || now >= action.startBy)
+        return false;
+
+    return std::nullopt;
+}
+
+// Answers the actions that are over, after the bags as they are then.
+void UpdateActions()
+{
+    std::vector<CastNote> notes;
+    {
+        std::lock_guard<std::mutex> lock(castLock);
+        notes.swap(castNotes);
+    }
+
+    for (auto it = actions.begin(); it != actions.end();)
+    {
+        Player* player = ObjectAccessor::FindConnectedPlayer(it->first);
+        if (!player)
+        {
+            it = actions.erase(it);
+            continue;
+        }
+
+        std::vector<std::pair<Action, bool>> over;
+        std::erase_if(it->second, [&](Action& action)
+        {
+            for (CastNote const& note : notes)
+                if (note.caster == action.bot &&
+                    std::find(action.spells.begin(), action.spells.end(), note.spell) != action.spells.end())
+                {
+                    action.started = true;
+                    action.finished = action.finished || note.event == CastEvent::Finished;
+                    action.cancelled = action.cancelled || note.event == CastEvent::Cancelled;
+                }
+
+            // A loading screen, the player's or the bot's, only puts the answer off.
+            if (!player->IsInWorld())
+                return false;
+
+            Player* bot = ObjectAccessor::FindConnectedPlayer(action.bot);
+            std::optional<bool> done;
+            if (!bot || !CommandableAI(player, bot))
+                done = false;
+            else if (bot->IsInWorld())
+                done = Outcome(bot, action);
+
+            if (done)
+                over.emplace_back(std::move(action), *done);
+            return done.has_value();
+        });
+
+        std::set<ObjectGuid> sent;
+        for (auto const& [action, done] : over)
+        {
+            Player* bot = ObjectAccessor::FindPlayer(action.bot);
+            if (bot && CommandableAI(player, bot) && sent.insert(action.bot).second)
+                SendInventory(player, bot, Inventory(bot));
+            // Playerbots reports no result, so the addon is told that nothing showed.
+            Answer(player, action.bot.GetCounter(), action.bag, action.slot, done, done ? "" : "nothing");
+        }
+
+        it = it->second.empty() ? actions.erase(it) : std::next(it);
+    }
+
+    awaiting = !actions.empty();
+}
+
+// Runs update for each watch whose player can see its bot now, and forgets those where either has logged out.
+template <class T, class F>
+void ForEachWatch(std::map<ObjectGuid, T>& all, F update)
+{
+    for (auto it = all.begin(); it != all.end();)
     {
         // Connected, not in the world: a loading screen must not end the watch.
         Player* player = ObjectAccessor::FindConnectedPlayer(it->first);
         Player* bot = ObjectAccessor::FindConnectedPlayer(it->second.bot);
         if (!player || !bot)
         {
-            it = watches.erase(it);
+            it = all.erase(it);
             continue;
         }
 
         if (player->IsInWorld() && bot->IsInWorld() && CommandableAI(player, bot))
-        {
-            std::vector<std::string> messages = Inventory(bot);
-            if (messages != it->second.sent)
-                SendInventory(player, bot, std::move(messages));
-        }
+            update(player, bot, it->second);
         ++it;
     }
 }
 
-// A few ticks, for the bot to have done what a use or sale asked of it.
-Milliseconds const ACTION_TIME(500);
-
-// Sent whether or not anything changed: the addon greys the item until then.
-void SendInventoryLater(ObjectGuid from, ObjectGuid to)
+// Sends the watched bags that have changed. No core hook covers every change to a bag, so they are compared.
+void UpdateWatches()
 {
-    delayed.AddEventAtOffset([from, to]
+    ForEachWatch(watches, [](Player* player, Player* bot, Watch& watch)
     {
-        Player* player = ObjectAccessor::FindPlayer(from);
-        Player* bot = ObjectAccessor::FindPlayer(to);
-        if (player && CommandableAI(player, bot))
-            SendInventory(player, bot, Inventory(bot));
-    }, ACTION_TIME);
+        std::vector<std::string> messages = Inventory(bot);
+        if (messages != watch.sent)
+            SendInventory(player, bot, std::move(messages));
+    });
+}
+
+// The same for the watched cooldowns.
+void UpdateSpellWatches()
+{
+    ForEachWatch(spellWatches, [](Player* player, Player* bot, SpellWatch& watch)
+    {
+        std::map<uint32, SpellCooldown> cooldowns = Cooldowns(bot);
+        if (Changed(watch.sent, cooldowns))
+        {
+            SendCooldowns(player, bot->GetGUID().GetCounter(), cooldowns);
+            watch.sent = std::move(cooldowns);
+        }
+    });
 }
 
 // A bot orders commands it receives together as it likes, so they are handed to it this far apart.
@@ -681,14 +935,18 @@ void CommandBots(Player* player, uint32 guid, bool immediate, std::string const&
             Queue(player, botAI->GetBot(), command);
 }
 
-// Why the bot would not sell the item to the player's target, or nothing. The client is only told of its own
-// failures, so these are found out beforehand.
-std::string SellRefusal(Player* player, Player* bot, Item* item)
+// Why the bot would not sell the item, or nothing. The client is only told of its own failures, so these are
+// found out beforehand. Playerbots sells to any vendor in the bot's reach, not only the player's target.
+std::string SellRefusal(Player* bot, PlayerbotAI* botAI, Item* item)
 {
     if (!bot->IsAlive())
         return "dead";
 
-    Creature* vendor = bot->GetNPCIfCanInteractWith(player->GetTarget(), UNIT_NPC_FLAG_VENDOR);
+    Creature* vendor = nullptr;
+    for (ObjectGuid guid : botAI->GetAiObjectContext()->GetValue<GuidVector>("nearest npcs")->Get())
+        if ((vendor = bot->GetNPCIfCanInteractWith(guid, UNIT_NPC_FLAG_VENDOR)))
+            break;
+
     if (!vendor)
         return "vendor";
 
@@ -706,6 +964,10 @@ std::string UseRefusal(Player* bot, Item* item)
     if (!bot->IsAlive())
         return "dead";
 
+    // Playerbots has no command that unwraps.
+    if (item->IsWrapped())
+        return "wrapped";
+
     if (proto->RequiredLevel > bot->GetLevel())
         return "level " + std::to_string(proto->RequiredLevel);
 
@@ -715,7 +977,7 @@ std::string UseRefusal(Player* bot, Item* item)
         result = bot->CanUseAmmo(proto->ItemId);
     else if (proto->InventoryType != INVTYPE_NON_EQUIP)
         result = bot->CanEquipItem(NULL_SLOT, dest, item, !item->IsBag());
-    else if (Openable(item))
+    else if (HasLoot(item))
     {
         if (proto->LockID && item->IsLocked())
             return "locked";
@@ -743,30 +1005,35 @@ std::string UseRefusal(Player* bot, Item* item)
     return result == EQUIP_ERR_OK ? "" : "equip " + std::to_string(result);
 }
 
-// What a right click does to an item in one's own bags: equip it, open it or use it.
-void UseItem(Player* player, Player* bot, Item* item)
+// How playerbots is told which item.
+std::string ItemLink(uint32 entry)
+{
+    return Acore::StringFormat("|Hitem:{}:0|h", entry);
+}
+
+// The bags as they are, then that nothing was done, and why if there is something to say.
+void Refuse(Player* player, Player* bot, uint32 bag, uint32 slot, std::string const& why = "")
+{
+    SendInventory(player, bot, Inventory(bot));
+    Answer(player, bot->GetGUID().GetCounter(), bag, slot, false, why);
+}
+
+// The playerbots command for a right click on an item in one's own bags: equip it, open it or use it.
+// For "open items", which takes any container, entry is set to 0.
+std::string UseCommand(Item* item, uint32& entry)
 {
     ItemTemplate const* proto = item->GetTemplate();
-    if (proto->InventoryType == INVTYPE_AMMO)
-        bot->SetAmmo(proto->ItemId);
-    else if (proto->InventoryType != INVTYPE_NON_EQUIP)
+    if (proto->InventoryType != INVTYPE_NON_EQUIP) // ammo included
+        return "e " + ItemLink(proto->ItemId);
+
+    if (HasLoot(item))
     {
-        WorldPacket packet(CMSG_AUTOEQUIP_ITEM, 2);
-        packet << uint8(item->GetBagSlot()) << uint8(item->GetSlot());
-        WorldPackets::Item::AutoEquipItem equip(std::move(packet));
-        equip.Read();
-        bot->GetSession()->HandleAutoEquipItemOpcode(equip);
+        entry = 0;
+        return "open items";
     }
-    else if (Openable(item))
-    {
-        // Playerbots takes the loot when the window opens.
-        WorldPacket packet(CMSG_OPEN_ITEM, 2);
-        packet << uint8(item->GetBagSlot()) << uint8(item->GetSlot());
-        bot->GetSession()->HandleOpenItemOpcode(packet);
-    }
-    else
-        // Playerbots knows how to eat, drink, pick targets and accept quests. It goes by item id only.
-        Command(player, bot, Acore::StringFormat("u |Hitem:{}:0|h", proto->ItemId));
+
+    // Playerbots knows how to eat, drink, pick targets and accept quests.
+    return "u " + ItemLink(proto->ItemId);
 }
 
 void Handle(Player* player, std::string const& request)
@@ -778,6 +1045,8 @@ void Handle(Player* player, std::string const& request)
     if (verb == "version")
     {
         watches.erase(player->GetGUID()); // a fresh addon shows no bags
+        actions.erase(player->GetGUID());
+        spellWatches.erase(player->GetGUID());
         Send(player, "version " + std::to_string(VERSION));
         return;
     }
@@ -804,6 +1073,31 @@ void Handle(Player* player, std::string const& request)
         uint32 guid = 0;
         if (in >> guid)
             SendQuests(player, guid);
+        return;
+    }
+
+    if (verb == "spells")
+    {
+        uint32 guid = 0;
+        if (in >> guid)
+            SendSpells(player, guid);
+        return;
+    }
+
+    if (verb == "cooldowns")
+    {
+        uint32 guid = 0;
+        if (!(in >> guid))
+            return;
+
+        spellWatches.erase(player->GetGUID()); // one at a time, and "cooldowns 0" only ends it
+        Player* bot = ObjectAccessor::FindPlayerByLowGUID(guid);
+        if (!CommandableAI(player, bot))
+            return;
+
+        SpellWatch& watch = spellWatches[player->GetGUID()];
+        watch = { bot->GetGUID(), Cooldowns(bot) };
+        SendCooldowns(player, guid, watch.sent);
         return;
     }
 
@@ -857,66 +1151,96 @@ void Handle(Player* player, std::string const& request)
         if (!botAI)
             return;
 
-        Watch* watch = Watching(player, bot);
         // Moving or merging an offered item would change the offer.
         if (!Offering(bot))
         {
             // Sorting moves items, which would look like their actions happening.
-            if (watch)
-                watch->actions.clear();
+            std::erase_if(actions[player->GetGUID()], [&](Action const& action)
+            {
+                if (action.bot != bot->GetGUID())
+                    return false;
+
+                Answer(player, guid, action.bag, action.slot, false);
+                return true;
+            });
             SortBags(botAI);
         }
 
         // Sorted or not, whoever is looking at the bags gets them.
-        if (watch || player->GetTrader() == bot)
+        if (Watching(player, bot) || player->GetTrader() == bot)
             SendInventory(player, bot, Inventory(bot));
         return;
     }
 
-    if (verb == "watch" || verb == "use" || verb == "sell")
+    if (verb == "watch")
     {
-        uint32 guid = 0, bag = 0, slot = 0, entry = 0;
+        uint32 guid = 0;
         if (!(in >> guid))
             return;
 
-        if (verb == "watch")
-            watches.erase(player->GetGUID()); // one at a time, and "watch 0" only ends it
-
+        watches.erase(player->GetGUID()); // one at a time, and "watch 0" only ends it
         Player* bot = ObjectAccessor::FindPlayerByLowGUID(guid);
         if (!CommandableAI(player, bot))
             return;
 
-        if (verb == "watch")
-        {
-            watches[player->GetGUID()].bot = bot->GetGUID();
-            SendInventory(player, bot, Inventory(bot));
-        }
-        else if (in >> bag >> slot >> entry)
-        {
-            // The item id guards against the slot having changed since the addon saw it.
-            Item* item = ItemAt(bot, bag, slot);
-            if (!item || item->GetEntry() != entry)
-                Send(player, "fail gone");
-            else if (!bot->GetTradeData())
-            {
-                std::string const why = verb == "sell" ? SellRefusal(player, bot, item) : UseRefusal(bot, item);
-                if (!why.empty())
-                    Send(player, "fail " + why);
-                else
-                {
-                    if (Watch* watch = Watching(player, bot))
-                        // Twelve seconds is long enough for a cast, such as a hearthstone's.
-                        watch->actions.push_back({ bag, slot, item->GetGUID(), entry, item->GetCount(), verb == "use",
-                            GameTime::GetSystemTime() + std::chrono::seconds(12) });
+        watches[player->GetGUID()].bot = bot->GetGUID();
+        SendInventory(player, bot, Inventory(bot));
+        return;
+    }
 
-                    if (verb == "sell")
-                        SellItem(player, bot, item);
-                    else
-                        UseItem(player, bot, item);
-                }
-            }
-            SendInventoryLater(player->GetGUID(), bot->GetGUID());
+    if (verb == "use" || verb == "sell" || verb == "cast")
+    {
+        uint32 guid = 0, bag = 0, slot = 0, entry = 0, spell = 0;
+        if (!(in >> guid >> bag >> slot >> entry) || (verb == "cast" && !(in >> spell)))
+            return;
+
+        Player* bot = ObjectAccessor::FindPlayerByLowGUID(guid);
+        PlayerbotAI* botAI = CommandableAI(player, bot);
+        if (!botAI)
+        {
+            Answer(player, guid, bag, slot, false);
+            return;
         }
+
+        // The item id guards against the slot having changed since the addon saw it.
+        Item* item = ItemAt(bot, bag, slot);
+        if (!item || item->GetEntry() != entry)
+            return Refuse(player, bot, bag, slot, "gone");
+        if (bot->GetTradeData())
+            return Refuse(player, bot, bag, slot);
+
+        Action action{ bot->GetGUID(), bag, slot, entry };
+        std::string command;
+        if (verb == "cast")
+        {
+            SpellInfo const* info = sSpellMgr->GetSpellInfo(spell);
+            if (!info || !bot->HasActiveSpell(spell) || (SpellFlags(info) & 3) != 2)
+                return Refuse(player, bot, bag, slot);
+
+            action.castOnly = true;
+            action.spells = { spell };
+            command = Acore::StringFormat("cast {} {}", spell, ItemLink(entry));
+        }
+        else
+        {
+            std::string const why = verb == "sell" ? SellRefusal(bot, botAI, item) : UseRefusal(bot, item);
+            if (!why.empty())
+                return Refuse(player, bot, bag, slot, why);
+
+            if (verb == "sell")
+                command = "s " + ItemLink(entry);
+            else
+            {
+                command = UseCommand(item, action.entry);
+                action.use = true;
+                for (auto const& use : item->GetTemplate()->Spells)
+                    if (use.SpellId > 0 && use.SpellTrigger == ITEM_SPELLTRIGGER_ON_USE)
+                        action.spells.push_back(use.SpellId);
+            }
+        }
+
+        Await(player, std::move(action));
+        Command(player, bot, command);
         return;
     }
 
@@ -933,20 +1257,23 @@ void Handle(Player* player, std::string const& request)
         if (!(in >> bag >> slot))
             return;
 
-        if (ToggleItem(bot, bag, slot))
-            Send(player, Acore::StringFormat("done {} {}", bag, slot));
-        else
-            // Nothing moved, so no trade event will make the addon ask.
-            SendInventory(player, bot, Inventory(bot));
+        // Playerbots offers items, and has no command that takes one back out.
+        Item* item = ItemAt(bot, bag, slot);
+        TradeData* trade = bot->GetTradeData();
+        if (!item || !trade || trade->HasItem(item->GetGUID()))
+            return Refuse(player, bot, bag, slot);
+
+        Action action{ bot->GetGUID(), bag, slot, item->GetEntry() };
+        Await(player, std::move(action));
+        Command(player, bot, "t " + ItemLink(item->GetEntry()));
     }
     else if (verb == "gold")
     {
         uint32 copper = 0;
         if (in >> copper && copper && copper <= bot->GetMoney())
         {
-            WorldPacket packet(CMSG_SET_TRADE_GOLD, 4);
-            packet << copper;
-            bot->GetSession()->HandleSetTradeGoldOpcode(packet);
+            // Without spaces: playerbots reads only up to the first.
+            Command(player, bot, Acore::StringFormat("t {}g{}s{}c", copper / 10000, copper / 100 % 100, copper % 100));
         }
     }
 }
@@ -960,16 +1287,47 @@ public:
     {
         delayed.Update(diff);
 
+        _sinceActions += Milliseconds(diff);
+        if (_sinceActions >= ACTION_TIME)
+        {
+            _sinceActions = Milliseconds(0);
+            UpdateActions();
+        }
+
         _sinceWatch += Milliseconds(diff);
         if (_sinceWatch >= WATCH_INTERVAL)
         {
             _sinceWatch = Milliseconds(0);
             UpdateWatches();
+            UpdateSpellWatches();
         }
     }
 
 private:
     Milliseconds _sinceWatch{0};
+    Milliseconds _sinceActions{0};
+};
+
+class SquireSpellScript : public AllSpellScript
+{
+public:
+    SquireSpellScript() : AllSpellScript("SquireSpellScript",
+        {ALLSPELLHOOK_ON_PREPARE, ALLSPELLHOOK_ON_CAST, ALLSPELLHOOK_ON_CAST_CANCEL}) {}
+
+    void OnSpellPrepare(Spell* /*spell*/, Unit* caster, SpellInfo const* info) override
+    {
+        Note(caster, info, CastEvent::Started);
+    }
+
+    void OnSpellCast(Spell* /*spell*/, Unit* caster, SpellInfo const* info, bool /*skipCheck*/) override
+    {
+        Note(caster, info, CastEvent::Finished);
+    }
+
+    void OnSpellCastCancel(Spell* /*spell*/, Unit* caster, SpellInfo const* info, bool /*bySelf*/) override
+    {
+        Note(caster, info, CastEvent::Cancelled);
+    }
 };
 
 class SquirePlayerScript : public PlayerScript
@@ -994,5 +1352,6 @@ public:
 void Addmod_squireScripts()
 {
     new SquirePlayerScript();
+    new SquireSpellScript();
     new SquireWorldScript();
 }

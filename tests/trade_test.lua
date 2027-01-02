@@ -29,7 +29,7 @@ assert(SquireBag1.height > 390, "36 slots needs two middle textures")
 assert(SquireBag1Item2.desaturated and SquireBag1Item2.count == 1 and SquireBag1Item2.icon)
 SquireBag1Item2.scripts.OnEnter(SquireBag1Item2)
 assert(GameTooltip.link == "item:6948:3:41:42:43:0:-14:7", GameTooltip.link)
-assert(GameTooltip.line == "Right-click to trade")
+assert(GameTooltip.line == "Cancel the trade to take it back", GameTooltip.line)
 
 local gold -- the unnamed button over the backpack's money
 for _, frame in ipairs(env.frames) do
@@ -39,8 +39,9 @@ GameTooltip.line = nil
 gold.scripts.OnEnter(gold)
 assert(GameTooltip.line == "Right-click to trade")
 
+local offers = #sent
 SquireBag1Item2.scripts.OnClick(SquireBag1Item2, "RightButton")
-assert(sent[#sent] == "item 1 2", sent[#sent])
+assert(#sent == offers, "playerbots cannot take it back out")
 
 ContainerFrame1.bags = {}
 fire("TRADE_TARGET_ITEM_CHANGED")
@@ -65,6 +66,19 @@ snapshot("money 5", "bag 0 16 0")
 assert(SquireBag0.shown and not SquireBag1.shown, "bag left")
 fire("TRADE_CLOSED")
 
+-- Playerbots picks items by id, so every copy is greyed.
+SquireOpenBags(2, "Tanky")
+for _, id in ipairs({ 6948, 5523, 25 }) do
+    GetItemInfo = function() return "Item", "link", 1, 1, 1, "", "", 1, id == 25 and "INVTYPE_WEAPON" or "" end
+    local item = "item 0 %d " .. id .. " 1 0 0 0 0 0 0 0 0 0"
+    snapshot("bags 2", "money 5", "bag 0 16 0", format(item, 1), format(item, 2))
+    SquireBag0Item2.scripts.OnClick(SquireBag0Item2, "RightButton")
+    assert(SquireBag0Item2.desaturated and SquireBag0Item1.desaturated, id)
+    server("undone 2 0 2")
+    assert(not SquireBag0Item2.desaturated and not SquireBag0Item1.desaturated)
+end
+GetItemInfo = function() end
+
 -- The bot menu's "Bags": the same frames outside a trade, where a right click uses or sells.
 SquireOpenBags(2, "Tanky")
 assert(sent[#sent - 1] == "sort 2" and sent[#sent] == "watch 2")
@@ -76,6 +90,10 @@ SquireBag0Item1.scripts.OnEnter(SquireBag0Item1)
 assert(GameTooltip.line == "Right-click to use")
 SquireBag0Item1.scripts.OnClick(SquireBag0Item1, "RightButton")
 assert(sent[#sent] == "use 2 0 1 6948", sent[#sent])
+local used = #sent
+SquireBag0Item1.scripts.OnClick(SquireBag0Item1, "RightButton")
+assert(#sent == used, "one click, one use")
+server("undone 2 0 1")
 MerchantFrame.shown = true
 local coin, asked, sale, refused, pointer
 PlaySound = function(path) coin = path end
@@ -93,18 +111,24 @@ assert(asked == "SQUIRE_SELL" and #sent == count and not SquireBag0Item1.desatur
 StaticPopupDialogs.SQUIRE_SELL.OnAccept(nil, sale)
 assert(sent[#sent] == "sell 2 0 1 6948", sent[#sent])
 assert(SquireBag0Item1.desaturated and not coin, "grey, and silent until it happens")
-server("fail vendor")
-assert(refused == "Tanky can't reach the vendor you have targeted.", refused)
-server("fail level 20")
-assert(refused == "Tanky needs level 20 for that.", refused)
-server("fail equip 8")
-assert(refused == "Tanky isn't trained to use that.", refused)
 snapshot(unpack(same))
+assert(SquireBag0Item1.desaturated, "the bags alone do not end the wait")
+refused = nil
+server("undone 3 0 1 dead")
+assert(SquireBag0Item1.desaturated and not refused, "another bot's late answer")
+server("undone 2 0 1 vendor")
+assert(refused == "Tanky has no vendor in reach.", refused)
 assert(not SquireBag0Item1.desaturated and not coin, "a refused sale")
+for answer, text in pairs({ ["level 20"] = "Tanky needs level 20 for that.",
+    ["equip 8"] = "Tanky isn't trained to use that." }) do
+    StaticPopupDialogs.SQUIRE_SELL.OnAccept(nil, sale)
+    server("undone 2 0 1 " .. answer)
+    assert(refused == text, refused)
+end
 StaticPopupDialogs.SQUIRE_SELL.OnAccept(nil, sale)
 snapshot(unpack(same))
 assert(not coin, "not done yet")
-server("done 0 1")
+server("done 2 0 1")
 assert(coin == "LOOTWINDOWCOINSOUND", coin)
 snapshot("bags 2", "money 5", "bag 0 16 0", "item 0 1 6948 1 0 0 0 0 0 -14 0 0 0 0")
 count = #sent
@@ -117,6 +141,55 @@ assert(#sent == count, "the item has gone")
 MerchantFrame.shown = false
 snapshot(unpack(same))
 
+-- Copies that differ are asked about before use, and every stack before a sale.
+local two = { "bags 2", "money 5", "bag 0 16 0", "item 0 1 25 1 0 0 0 0 0 0 0 0 0", "item 0 2 25 1 7 0 0 0 0 0 0 0 0" }
+snapshot(unpack(two))
+count, asked = #sent, nil
+SquireBag0Item1.scripts.OnClick(SquireBag0Item1, "RightButton")
+assert(asked == "SQUIRE_COPY" and #sent == count)
+StaticPopupDialogs.SQUIRE_COPY.OnAccept(nil, sale)
+assert(sent[#sent] == "use 2 0 1 25", sent[#sent])
+server("undone 2 0 1 nothing")
+assert(refused == "Tanky didn't do that.", refused)
+MerchantFrame.shown = true
+local names
+StaticPopup_Show = function(which, _, second, data) asked, names, sale = which, second, data end
+SquireBag0Item1.scripts.OnClick(SquireBag0Item1, "RightButton")
+assert(asked == "SQUIRE_SELL" and names == "2 stacks of item", names)
+
+-- One common stack is sold without asking.
+local cached = GetItemInfo
+GetItemInfo = function() return "Item", "link", 1, 1, 1, "", "", 1, "" end
+snapshot("bags 2", "money 5", "bag 0 16 0", "item 0 3 26 1 0 0 0 0 0 0 0 0 0")
+SquireBag0Item3.scripts.OnClick(SquireBag0Item3, "RightButton")
+assert(sent[#sent] == "sell 2 0 3 26", sent[#sent])
+server("undone 2 0 3")
+GetItemInfo = cached
+MerchantFrame.shown = false
+
+-- A question left up when a trade opens is dropped, not answered by trading.
+snapshot(unpack(two))
+SquireBag0Item1.scripts.OnClick(SquireBag0Item1, "RightButton")
+assert(asked == "SQUIRE_COPY")
+fire("TRADE_SHOW")
+count = #sent
+StaticPopupDialogs.SQUIRE_COPY.OnAccept(nil, sale)
+assert(#sent == count, sent[#sent])
+fire("TRADE_CLOSED")
+SquireOpenBags(2, "Tanky")
+
+-- Playerbots opens any container, so each is greyed; it cannot unwrap a gift.
+snapshot("bags 2", "money 5", "bag 0 16 0", "item 0 1 51999 1 0 0 0 0 0 0 0 1 0", "item 0 2 52000 1 0 0 0 0 0 0 0 1 0",
+    "item 0 3 5042 1 0 0 0 0 0 0 0 2 0")
+SquireBag0Item1.scripts.OnEnter(SquireBag0Item1)
+assert(GameTooltip.line == "Right-click to open any openable item", GameTooltip.line)
+SquireBag0Item1.scripts.OnClick(SquireBag0Item1, "RightButton")
+assert(SquireBag0Item1.desaturated and SquireBag0Item2.desaturated and not SquireBag0Item3.desaturated)
+server("undone 2 0 1")
+count = #sent
+SquireBag0Item3.scripts.OnClick(SquireBag0Item3, "RightButton")
+assert(#sent == count and refused == "Tanky can't unwrap that. Trade it to yourself.", refused)
+
 -- Equipping sounds like the item, and greys it like any other click.
 local info, played = GetItemInfo, nil
 GetItemInfo = function() return "Helm", "link", 2, 1, 1, "Armor", "Plate", 1, "INVTYPE_HEAD" end
@@ -124,7 +197,7 @@ PlaySound = function(path) played = path end
 snapshot("bags 2", "money 5", "bag 0 16 0", "item 0 1 12640 1 0 0 0 0 0 0 0 0 0") -- Lionheart Helm
 SquireBag0Item1.scripts.OnClick(SquireBag0Item1, "RightButton")
 assert(SquireBag0Item1.desaturated and sent[#sent] == "use 2 0 1 12640")
-server("done 0 1")
+server("done 2 0 1")
 assert(played == "PutDownLargeChain", played)
 
 -- A slot on cooldown gets the client's swirl, timed against the server's clock.
@@ -146,7 +219,7 @@ local function click(id, class, subType)
     SquireBag0Item1.scripts.OnEnter(SquireBag0Item1)
     hint = GameTooltip.line:match("%a+$")
     SquireBag0Item1.scripts.OnClick(SquireBag0Item1, "RightButton")
-    server("done 0 1")
+    server("done 2 0 1")
     return played
 end
 GetAuctionItemClasses = function() return "Weapon", "Armor", "Container", "Consumable" end

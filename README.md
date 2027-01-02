@@ -21,7 +21,7 @@ Squire is at an early stage, and currently covers **bot menus** and **trading wi
 - **Run dungeons** with [mod-dungeon-clear](https://github.com/jrad7/mod-dungeon-clear), if the server has it: in a dungeon, the menu of the bot tank leading the clear turns it on and off, pauses, goes to a boss, skips and sets the pull mode.
 - **Add and dismiss alt bots** from your own menu.
 - **See the bot's bags** next to your own while the trade window is open.
-- **Move items with a right-click**, into or out of the trade. Soulbound items go to the "will not be traded" slot.
+- **Offer items with a right-click**. Soulbound items go to the "will not be traded" slot.
 - **Ask for gold** by right-clicking the bot's money and entering an amount.
 - **Open a bot's bags** from its menu and right-click to use, equip, open or sell. They're stacked and sorted as you open them.
 - **Matches ElvUI**, whether its bag module is on or off.
@@ -63,10 +63,12 @@ Right-click a bot's portrait to command it, or your own to command all of them o
 
 1. Open a trade with one of your bots.
 2. Open your bags. The bot's bags appear beside them.
-3. Right-click an item to add it to the trade, and right-click it again to take it back.
+3. Right-click an item to add it to the trade. To take one back, cancel the trade and start again.
 4. Right-click the bot's money to set how much gold it offers.
 
-To use a bot's items, pick **Squire > Bags** in its menu. A right-click uses, equips or opens the item; with a vendor's window open it sells it. Sold items can't be bought back from here.
+To use a bot's items, pick **Squire > Bags** in its menu. A right-click uses or equips the item, or has the bot open one of its containers (whichever it finds first; wrapped gifts have to be traded to you). With a vendor's window open it sells every stack of that item, asking first if there is more than one. Sold items can't be bought back from here. Playerbots picks items by kind, not by slot, so you're asked before acting on copies that differ.
+
+Pick **Squire > Spellbook** to see a bot's spells and click one to have it cast. A spell that needs a target goes on yours. For a spell cast on an item, such as an enchant, click the item in the bot's bags next. The bot answers in chat.
 
 > [!NOTE]
 > The bot's bags only appear if the server lets you fully command that bot. The keyring and bank are not shown.

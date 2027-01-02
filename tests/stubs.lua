@@ -49,6 +49,7 @@ CreateFrame = function(_, name, parent)
     return frame
 end
 UIParent, GameTooltip, StaticPopupDialogs = stub(), stub(), {}
+OKAY, CANCEL = "Okay", "Cancel"
 CONTAINER_WIDTH, BACKPACK_HEIGHT = 192, 240
 NUM_CONTAINER_COLUMNS, ROWS_IN_BG_TEXTURE, BG_TEXTURE_HEIGHT = 4, 6, 512
 format, strmatch, strfind, strbyte = string.format, string.match, string.find, string.byte
@@ -71,6 +72,7 @@ SetItemButtonCount = counted(function(button, count) button.count = count end)
 SetItemButtonDesaturated = counted(function(button, desaturated) button.desaturated = desaturated end)
 StaticPopup_Hide, IsModifiedClick, hooksecurefunc = nop, nop, nop
 SetCursor, ResetCursor, StaticPopup_Show = nop, nop, nop
+IsMouseButtonDown = nop
 UIErrorsFrame = { AddMessage = nop }
 ContainerFrame1 = stub()
 MerchantFrame = stub()

@@ -505,6 +505,8 @@ local ACTIONS = {
         { "equip upgrade", "Equip Upgrades", "Equip better gear from the bags." },
         { "bags", "Bags", "Open its bags. Right-click there uses, equips or opens, and sells at a vendor.",
             when = function(guid) return guid ~= 0 end, run = function(guid) SquireOpenBags(guid, Name(guid)) end },
+        { "spellbook", "Spellbook", "Open its spellbook and cast from it.",
+            when = function(guid) return guid ~= 0 end, run = function(guid) SquireOpenSpellbook(guid, Name(guid)) end },
         { "quests", "Quests", "Abandon or share its quests.",
             when = function(guid) return guid ~= 0 end, fill = function(...) FillQuests(...) end },
         { "profs", "Professions", "Not available yet.",

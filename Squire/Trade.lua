@@ -16,10 +16,33 @@ local data, incoming  -- the one shown and the one being received, nil when ther
 
 local trading, partner, partnerName
 local viewing, viewName -- the bot whose bags are up outside a trade
+local pick -- { spell name, spell id } while a spell waits for an item
 local from -- whose bags the snapshot now arriving is
+
+-- While a spell waits the pointer stays the casting one wherever it is, and a right click anywhere drops the
+-- spell. The client would put its own pointer back, so it is set every frame.
+local picker = CreateFrame("Frame")
+picker:Hide()
+local function SetPick(value)
+    if value then
+        picker:Show()
+    elseif pick then
+        picker:Hide()
+        ResetCursor()
+    end
+    pick = value
+end
+picker:SetScript("OnUpdate", function(self)
+    SetCursor("CAST_CURSOR")
+    local down = IsMouseButtonDown("RightButton")
+    -- On release, which an item button has by then handled itself.
+    if self.down and not down then SetPick(nil) end
+    self.down = down
+end)
 local clock -- the server's, sent ahead of each snapshot
 
--- Captures: itemId, count, enchantId, three gems, randomPropertyId, suffixFactor, offered, openable.
+-- Captures: itemId, count, enchantId, three gems, randomPropertyId, suffixFactor, offered, openable (1 for a
+-- container with loot, 2 for a wrapped gift).
 local ITEM = "^item %d+ %d+ (%d+) (%d+) (%d+) (%d+) (%d+) (%d+) (%-?%d+) (%d+) (%d) (%d)"
 
 -- These open by a "Use:" spell, so the module cannot flag them.
@@ -49,14 +72,15 @@ local function ItemSound(item)
     return code and SquireSoundGroups[code - 48]
 end
 
--- What using an item does, as the tooltip's word for it, then the sounds it makes, if it has any.
+-- What using an item does, as the tooltip's word for it, then the sounds it makes, if it has any. "unwrap" is a
+-- wrapped gift and "openany" a container with loot; "open" is a clam.
 local function Use(item)
+    local id, _, _, _, _, _, _, _, _, openable = strmatch(item, ITEM)
+    if openable == "2" then return "unwrap", "UnwrapGift" end
+    if openable == "1" then return "openany", "UnwrapGift" end
     local slot = select(9, GetItemInfo(ItemString(item)))
     if slot and slot ~= "" then return "equip", ItemSound(item) end
-    local id, _, _, _, _, _, _, _, _, openable = strmatch(item, ITEM)
-    if openable == "1" or CLAMS[tonumber(id)] then
-        return "open", "UnwrapGift"
-    end
+    if CLAMS[tonumber(id)] then return "open", "UnwrapGift" end
 
     local _, _, _, _, _, class, subType = GetItemInfo(ItemString(item))
     if not class or class ~= select(4, GetAuctionItemClasses()) then return "use" end
@@ -74,61 +98,171 @@ local function Use(item)
     return "use"
 end
 
+local HINTS = {
+    unwrap = "Trade it to yourself to unwrap it",
+    openany = "Right-click to open any openable item", -- playerbots' "open items" takes whichever comes first
+}
+
 local function Hint(item)
+    local offered = select(9, strmatch(item, ITEM))
+    if trading and offered == "1" then return "Cancel the trade to take it back" end
     local verb = trading and "trade" or MerchantFrame:IsShown() and "sell" or Use(item)
-    return "Right-click to " .. verb
+    return HINTS[verb] or "Right-click to " .. verb
 end
 
--- The sounds of clicks, by slot, until the module says it happened.
+-- What the module has yet to answer for, by slot: the click's sounds, the item id of which every copy is greyed
+-- ("open" for every container with loot), and how long to wait at most.
 local waiting = {}
+local WAIT = 75 -- the module answers within 60 seconds, unless the answer is lost
 
-local function Done(bag, slot)
-    local click = waiting[bag * 100 + slot]
-    if not click then return end
-    waiting[bag * 100 + slot] = nil
-    PlaySound(click[1])
-    if click[2] then PlaySound(click[2]) end
+local buttons = {} -- every item button, Blizzard's look and ElvUI's
+
+local function Key(bag, slot) return bag * 100 + slot end
+local function ButtonKey(button) return Key(button:GetParent():GetID(), button:GetID()) end
+
+local function Pending(button, item)
+    if not item or not next(waiting) then return false end
+    if waiting[ButtonKey(button)] then return true end
+    local id, _, _, _, _, _, _, _, _, openable = strmatch(item, ITEM)
+    for _, click in pairs(waiting) do
+        if click.copies == id or click.copies == "open" and openable == "1" then return true end
+    end
+    return false
 end
 
--- Does to the bot's item what the click asked for, and greys it until the next snapshot.
+local function Paint(button)
+    local offered = button.item and select(9, strmatch(button.item, ITEM))
+    SetItemButtonDesaturated(button, button.pending or offered == "1", 0.5, 0.5, 0.5)
+end
+
+-- Greys what now waits for an answer, and colors what no longer does.
+local function Repaint()
+    for _, button in ipairs(buttons) do
+        local pending = Pending(button, button.item)
+        if button.pending ~= pending then
+            button.pending = pending
+            Paint(button)
+        end
+    end
+end
+
+local function Release(key, done)
+    local click = waiting[key]
+    if not click then return end
+    waiting[key] = nil
+    if done then
+        if click[1] then PlaySound(click[1]) end
+        if click[2] then PlaySound(click[2]) end
+    end
+    Repaint()
+end
+
+-- OnUpdate runs only while shown, which is while something waits.
+local expiry = CreateFrame("Frame")
+expiry:Hide()
+expiry:SetScript("OnUpdate", function(self, elapsed)
+    for key, click in pairs(waiting) do
+        click.left = click.left - elapsed
+        if click.left <= 0 then Release(key) end
+    end
+    if not next(waiting) then self:Hide() end
+end)
+
+local function Await(button, click)
+    click.left = WAIT
+    waiting[ButtonKey(button)] = click
+    expiry:Show()
+    Repaint()
+end
+
+-- Does to the bot's item what the click asked for. Playerbots picks items by id, so every copy is greyed.
 local function Act(self, selling)
     local item = self.item
-    local sound, second
+    local verb, sound, second
+    local id = strmatch(item, ITEM)
     -- The client only plays a sound for my own items.
     if trading then
         sound = ItemSound(item) or "igAbilityIconDrop"
     elseif selling then
         sound = "LOOTWINDOWCOINSOUND"
     else
-        local _
-        _, sound, second = Use(item)
+        verb, sound, second = Use(item)
         sound = sound or "igMainMenuOptionCheckBoxOn"
     end
-    self.pending = true
-    SetItemButtonDesaturated(self, true, 0.5, 0.5, 0.5)
+    Await(self, { sound, second, copies = verb == "openany" and "open" or id })
     local bag, slot = self:GetParent():GetID(), self:GetID()
-    waiting[bag * 100 + slot] = { sound, second }
     if trading then
         SquireSend(format("item %d %d", bag, slot))
     else
-        -- The module sends the bags once the bot has had time to act.
-        SquireSend(format("%s %d %d %d %s", selling and "sell" or "use", viewing, bag, slot, strmatch(item, ITEM)))
+        SquireSend(format("%s %d %d %d %s", selling and "sell" or "use", viewing, bag, slot, id))
     end
 end
 
--- A sold bot's item cannot be bought back, so the good ones are asked about.
+local function Target()
+    if trading then return partner else return viewing end
+end
+
+local function TargetName()
+    if trading then return partnerName else return viewName end
+end
+
+-- What tells one copy from another: the item string and the bound flag.
+local function Kind(item) return ItemString(item) .. item:sub(-1) end
+
+-- How many stacks of the item the bot has, and whether any differs from this one.
+local function Copies(item)
+    local id, kind, stacks, differ = strmatch(item, ITEM), Kind(item), 0, false
+    for _, info in pairs(data.bags) do
+        for slot = 1, info.size or 0 do
+            local other = info[slot]
+            if other and strmatch(other, ITEM) == id then
+                stacks = stacks + 1
+                differ = differ or Kind(other) ~= kind
+            end
+        end
+    end
+    return stacks, differ
+end
+
+local function Accept(_, ask)
+    -- The bags, the slot or the vendor may have gone while it was up. The whole message is compared: the same
+    -- item id can be another copy, with another suffix or enchant.
+    local button = ask.button
+    if Target() == ask.guid and trading == ask.trading and button.item == ask.item and not button.pending
+        and (not ask.selling or MerchantFrame:IsShown()) then
+        ask.run(button, ask.selling)
+    end
+end
+
+local function Ask(which, button, run, selling, first, second)
+    StaticPopup_Show(which, first, second,
+        { button = button, guid = Target(), trading = trading, item = button.item, run = run, selling = selling })
+end
+
+-- Runs at once unless the copies differ, as the one picked may not be the one clicked.
+local function Confirm(button, run)
+    local _, differ = Copies(button.item)
+    if not differ then return run(button) end
+    local _, link = GetItemInfo(ItemString(button.item))
+    Ask("SQUIRE_COPY", button, run, nil, TargetName(), link or "item")
+end
+
+-- A sold bot's item cannot be bought back, so the good ones and whole sets of stacks are asked about.
 StaticPopupDialogs["SQUIRE_SELL"] = {
     text = "Sell %s's %s? It can't be bought back.",
     button1 = YES,
     button2 = NO,
-    OnAccept = function(_, sale)
-        -- The bags, the slot or the vendor may have gone while it was up.
-        local item = sale.button.item
-        -- The whole message: the same item id can be another copy, with another suffix or enchant.
-        if viewing == sale.guid and MerchantFrame:IsShown() and item == sale.item then
-            Act(sale.button, true)
-        end
-    end,
+    OnAccept = Accept,
+    timeout = 0,
+    hideOnEscape = 1,
+    whileDead = 1,
+}
+
+StaticPopupDialogs["SQUIRE_COPY"] = {
+    text = "%s picks items by kind, and the copies of %s differ. Any of them may be used.",
+    button1 = OKAY,
+    button2 = CANCEL,
+    OnAccept = Accept,
     timeout = 0,
     hideOnEscape = 1,
     whileDead = 1,
@@ -141,21 +275,43 @@ local function ItemButton_OnClick(self, button)
         local _, link = GetItemInfo(ItemString(item))
         if link then HandleModifiedItemClick(link) end
         return
-    elseif button ~= "RightButton" then
+    elseif pick then
+        if button ~= "RightButton" and self.pending then return end
+        local spell = pick[2]
+        SetPick(nil)
+        if button ~= "RightButton" then
+            Confirm(self, function(clicked)
+                local id = strmatch(clicked.item, ITEM)
+                Await(clicked, { copies = id })
+                SquireSend(format("cast %d %d %d %s %d", viewing, clicked:GetParent():GetID(), clicked:GetID(),
+                    id, spell))
+            end)
+        end
+        return
+    elseif button ~= "RightButton" or self.pending then
         return
     end
     if not (trading or viewing) then return end
+    local offered = select(9, strmatch(item, ITEM))
+    if trading and offered == "1" then return end -- playerbots cannot take it back out
     local selling = not trading and MerchantFrame:IsShown()
     if selling then
         local _, link, quality = GetItemInfo(ItemString(item))
-        -- Rare and up, or not known yet.
-        if not quality or quality >= 3 then
-            StaticPopup_Show("SQUIRE_SELL", viewName, link or "item",
-                { button = self, guid = viewing, item = item })
+        local stacks = Copies(item)
+        link = link or "item"
+        -- Playerbots sells every stack. Rare and up, or not known yet, is asked about too.
+        if stacks > 1 or not quality or quality >= 3 then
+            Ask("SQUIRE_SELL", self, Act, true, viewName,
+                stacks > 1 and format("%d stacks of %s", stacks, link) or link)
             return
         end
+        return Act(self, true) -- one stack, so there are no copies to differ
+    elseif not trading then
+        local verb = Use(item)
+        if verb == "unwrap" then return SquireError(format("%s can't unwrap that. Trade it to yourself.", viewName)) end
+        if verb == "openany" then return Act(self) end -- any container, as the tooltip says
     end
-    Act(self, selling)
+    Confirm(self, Act)
 end
 
 -- A link's tooltip shows how a fresh copy binds, even when this one is already bound.
@@ -187,9 +343,9 @@ local function ItemButton_OnEnter(self)
     GameTooltip:SetOwner(self, "ANCHOR_LEFT")
     GameTooltip:SetHyperlink(ItemString(self.item))
     if strmatch(self.item, " 1$") then ShowSoulbound() end
-    GameTooltip:AddLine(Hint(self.item), 0, 1, 0)
+    GameTooltip:AddLine(pick and "Click to cast " .. pick[1] or Hint(self.item), 0, 1, 0)
     GameTooltip:Show()
-    local cursor = ItemCursor(self.item)
+    local cursor = not pick and ItemCursor(self.item)
     if cursor then SetCursor(CURSORS .. cursor) end
 end
 
@@ -361,6 +517,7 @@ local function CreateButton(frame, slot)
     button:SetScript("OnEnter", ItemButton_OnEnter)
     button:SetScript("OnLeave", ItemButton_OnLeave)
     frame.buttons[slot] = button
+    buttons[#buttons + 1] = button
     return button
 end
 
@@ -384,20 +541,20 @@ local function SetCooldown(button, cooldown, clock)
         button.cooldown = frame
     end
     local ends, duration = strmatch(cooldown, "(%d+) (%d+)$")
-    local left = (ends - clock) / 1000
-    duration = math.max(duration / 1000, left)
-    CooldownFrame_SetTimer(frame, GetTime() - (duration - left), duration, 1)
+    duration = math.max(duration / 1000, (ends - clock) / 1000)
+    CooldownFrame_SetTimer(frame, SquireCooldownStart(ends, duration, clock), duration, 1)
 end
 
 local function SetItem(button, item, cooldown, clock)
     SetCooldown(button, cooldown or false, clock)
-    if button.item == item and not button.pending then return end -- a refused sale changes nothing else
-    button.item, button.pending = item, false
-    local id, count, offered, _
-    if item then id, count, _, _, _, _, _, _, offered = strmatch(item, ITEM) end
+    local pending = Pending(button, item)
+    if button.item == item and button.pending == pending then return end
+    button.item, button.pending = item, pending
+    local id, count, _
+    if item then id, count = strmatch(item, ITEM) end
     SetItemButtonTexture(button, id and GetItemIcon(tonumber(id)))
     SetItemButtonCount(button, tonumber(count) or 0)
-    SetItemButtonDesaturated(button, offered == "1", 0.5, 0.5, 0.5)
+    Paint(button)
 end
 
 local function Resize(frame, bag, size)
@@ -502,13 +659,15 @@ end
 local FAILURES = {
     gone = "%s's bags had changed. Try again.",
     dead = "%s is dead.",
-    vendor = "%s can't reach the vendor you have targeted.",
+    vendor = "%s has no vendor in reach.",
     unsellable = "%s can't sell that item.",
     combat = "%s can't do that in combat.",
     moving = "%s can't do that while moving.",
     cooldown = "%s can't use that yet.",
     locked = "%s can't open that: it's locked.",
     level = "%s needs level %d for that.",
+    wrapped = "%s can't unwrap that. Trade it to yourself.",
+    nothing = "%s didn't do that.",
 }
 local EQUIP_FAILURES = {
     [2] = "%s lacks the skill for that.",
@@ -523,15 +682,14 @@ local EQUIP_FAILURES = {
     [64] = "%s lacks the reputation for that.",
 }
 
-local function Fail(message)
-    local reason, number = strmatch(message, "^fail (%a+) ?(%d*)")
+local function Fail(reason, number)
     local text
     if reason == "equip" then
         text = EQUIP_FAILURES[tonumber(number)] or "%s can't do that right now."
     else
         text = FAILURES[reason]
     end
-    if text then UIErrorsFrame:AddMessage(format(text, viewName, tonumber(number)), 1, 0.1, 0.1) end
+    if text then SquireError(format(text, TargetName(), tonumber(number))) end
 end
 
 local function OnMessage(message)
@@ -544,19 +702,20 @@ local function OnMessage(message)
     end
     local verb, a, b = strmatch(message, "^(%a+) ?(%d*) ?(%d*)")
 
-    if verb == "done" then
-        Done(tonumber(a), tonumber(b))
-    elseif verb == "fail" then
-        if viewing then Fail(message) end
+    if verb == "done" or verb == "undone" then
+        local guid, bag, slot, reason, number = strmatch(message, "^%a+ (%d+) (%d+) (%d+) ?(%a*) ?(%d*)$")
+        -- Another bot's late answer must not release the same slot of this one.
+        if tonumber(guid) == Target() then
+            Release(Key(bag, slot), verb == "done")
+            Fail(reason, number)
+        end
     elseif verb == "bags" then
         from = tonumber(a)
     elseif verb == "clock" then
         clock = tonumber(a)
     elseif verb == "money" then
         -- A reply can arrive after a trade began or another bot was picked.
-        local wanted
-        if trading then wanted = partner else wanted = viewing end
-        if from ~= wanted then
+        if from ~= Target() then
             incoming = nil
             return
         end
@@ -593,7 +752,9 @@ local events = CreateFrame("Frame")
 
 local function Forget()
     viewing, data, incoming = nil, nil, nil
+    SetPick(nil)
     StaticPopup_Hide("SQUIRE_SELL")
+    StaticPopup_Hide("SQUIRE_COPY")
     wipe(waiting)
     Refresh()
 end
@@ -640,6 +801,17 @@ function SquireOpenBags(guid, name)
     View(guid, name)
 end
 
+-- The next click on one of the bot's items casts the spell on it, opening its bags if need be. Without a guid, or
+-- during a trade, nothing waits.
+function SquirePickItem(guid, name, spell, id)
+    SetPick(nil)
+    if not guid or trading then return end
+    if viewing ~= guid then SquireOpenBags(guid, name) end
+    picker.down = false
+    SetPick({ spell, id })
+    return true
+end
+
 events:RegisterEvent("TRADE_SHOW")
 events:RegisterEvent("TRADE_CLOSED")
 events:RegisterEvent("TRADE_TARGET_ITEM_CHANGED")
@@ -668,6 +840,7 @@ events:SetScript("OnEvent", function(_, event, prefix, message, _, sender)
             if viewing then SquireSend("watch 0") end -- the trade asks for itself
             if viewing ~= partner then Forget() end
             viewing, incoming = nil, nil
+            SetPick(nil)
         end
         trading = true
         events:RegisterEvent("CHAT_MSG_ADDON")
