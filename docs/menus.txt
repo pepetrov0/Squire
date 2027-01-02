@@ -5,7 +5,7 @@ Every unit menu gets one "Squire >" entry, first below the name; everything is
 inside it: one flat list, one click each. Unstuck, Use
 Recommended Settings, the dungeon's Stop Clearing, Go to Boss, Skip Next Boss and a specialization change ask for confirmation. The further submenus are
 Formation, Role, Specialization,
-the class choices, Quests, Go to Boss and Pull Mode.
+the class choices, Quests, Professions, Go to Boss and Pull Mode.
 
 
   A bot                        Me, as leader               [Name] = heading
@@ -29,9 +29,11 @@ the class choices, Quests, Go to Boss and Pull Mode.
   | Revive at Healer     (c) | | Tank Attack (g)| | Set Hearthstone Here |
   | Unstuck              (n) | | Pull        (g)| +----------------------+
   | [Character]              | +----------------+
-  | Quests >             (p) |
-  | Equip Upgrades           |
   | Maintenance              |
+  | Equip Upgrades           |
+  | Bags                 (q) |
+  | Quests >             (p) |
+  | Professions >        (r) |
   | Specialization >     (i) |
   | [Manage]                 |
   | Use Recommended Settings |
@@ -45,6 +47,9 @@ the class choices, Quests, Go to Boss and Pull Mode.
       if the quest can be shared, Share (the bot shares it with the group).
       Abandoning a quest of mine in the quest log also asks whether the bots
       on it should abandon it
+  (q) one bot only: its bags open beside mine. Right-click uses, equips or
+      opens the item, or sells it while a vendor's window is open
+  (r) one bot only: a placeholder, its submenu only says "Coming soon"
   (o) while a healer has focus heal targets. Players in the group who are not
       bots get (a) and (o) too, alone under [Combat]
   (b) the bot, or one of the group, is dead; (c) or is a ghost

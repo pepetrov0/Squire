@@ -62,11 +62,11 @@ end
 local function trades()
     -- Built up front: the client creates message strings, not the addon.
     local function snapshot(offered)
-        local messages = { "money 1234567", "bag 0 16 0" }
+        local messages = { "bags 2", "money 1234567", "bag 0 16 0" }
         for bag = 0, 4 do
             if bag > 0 then messages[#messages + 1] = "bag " .. bag .. " 36 4500" end
             for slot = 1, bag == 0 and 16 or 36 do
-                messages[#messages + 1] = format("item %d %d %d 20 0 0 0 0 -14 7 %d 0",
+                messages[#messages + 1] = format("item %d %d %d 20 0 0 0 0 -14 7 %d 0 0",
                     bag, slot, 6000 + bag * 100 + slot, (bag == 1 and slot == 1) and offered or 0)
             end
         end
@@ -107,12 +107,19 @@ local function trades()
     local start = os.clock()
     for i = 1, 500 do receive(i % 2 == 0 and same or toggled) end
     check("CPU time per snapshot", (os.clock() - start) * 1000 / 500, 1, "ms")
+    -- With my bags closed, nothing of the bot's outlives the trade.
+    local mine, elv = ContainerFrame1.bags, env.elvBags
+    ContainerFrame1.bags = {}
+    if elv then elv.shown = false end
     fire("TRADE_CLOSED")
 
     check("allocated: 100 CHAT_MSG_ADDON outside a trade", allocated(function()
         for _ = 1, 100 do fire("CHAT_MSG_ADDON", "OTHER", "x", "RAID", "Someone") end
     end), 0.1, "KB")
     check("handlers run outside a trade", env.events.events.CHAT_MSG_ADDON and 1 or 0, 0, "")
+
+    ContainerFrame1.bags = mine
+    if elv then elv.shown = true end
 
     env.sent = {} -- the stubs' own log must not count as growth
     local before = used()

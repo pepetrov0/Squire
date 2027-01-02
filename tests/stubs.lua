@@ -58,16 +58,24 @@ strsplit = function(_, s)
 end
 wipe = function(t) for k in pairs(t) do t[k] = nil end return t end
 UnitName = function(unit) return unit == "NPC" and "Bot" or "Me" end
+UnitGUID = function() return "0x0000000000000002" end
 SendAddonMessage = function(_, message) env.sent[#env.sent + 1] = message end
 GetScreenHeight = function() return 768 end
 PlaySound, GetItemInfo = nop, nop
+GetItemSpell, GetAuctionItemClasses, GetAuctionItemSubClasses = nop, nop, nop
+GetSpellInfo = nop
 GetItemIcon = counted(function(id) assert(type(id) == "number") return "icon" end)
 SetPortraitToTexture, MoneyFrame_SetType, MoneyFrame_Update = nop, nop, nop
 SetItemButtonTexture = counted(function(button, texture) button.icon = texture end)
 SetItemButtonCount = counted(function(button, count) button.count = count end)
 SetItemButtonDesaturated = counted(function(button, desaturated) button.desaturated = desaturated end)
 StaticPopup_Hide, IsModifiedClick, hooksecurefunc = nop, nop, nop
+SetCursor, ResetCursor, StaticPopup_Show = nop, nop, nop
+UIErrorsFrame = { AddMessage = nop }
 ContainerFrame1 = stub()
+MerchantFrame = stub()
+MerchantFrame.shown = false
+OpenBackpack = nop
 ContainerFrame1.bags = { "ContainerFrame1" }
 
 function env.load(path)
@@ -172,6 +180,7 @@ function env.loadElvUI(allInOne)
         db = { bags = { countFontColor = { r = 1, g = 1, b = 1 }, qualityColors = true } },
         FormatMoney = function(_, money) return money .. "c" end,
         GetModule = function(_, name) return name == "Bags" and B or skins end }
+    env.elvBags = B.BagFrame
     ElvUI, BACKPACK_TOOLTIP = { E, { BoE = "BoE", BoU = "BoU" } }, "Backpack"
     E.ScanTooltip = create()
     ITEM_BIND_ON_EQUIP, ITEM_BIND_ON_USE = "Binds when equipped", "Binds when used"

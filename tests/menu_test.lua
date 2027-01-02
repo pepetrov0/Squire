@@ -95,7 +95,7 @@ assert(not env.events.events.CHAT_MSG_ADDON, "listens only for a reply")
 
 -- A bot: one flat list, each entry explained.
 local ACTIONS = "Movement,Follow Me,Hold Position,Fall Back,Summon to Me,Formation,Combat,Heal Only,"
-    .. "Recovery,Rest and Rebuff,Unstuck,Character,Quests,Equip Upgrades,Maintenance,Specialization,Manage,"
+    .. "Recovery,Rest and Rebuff,Unstuck,Character,Maintenance,Equip Upgrades,Bags,Quests,Professions,Specialization,Manage,"
     .. "Use Recommended Settings"
 assert(open("party1") == ACTIONS .. ",Dismiss Bot", texts())
 for i = 1, deepest().numButtons do
@@ -306,7 +306,7 @@ UnitClass = function() end
 roster("bot 2 15 Botty", "bot 4 0 Alt")
 
 -- Mine, as leader: the group, then who to add or dismiss.
-assert(open("player") == ACTIONS:gsub("Quests,", ""):gsub("Specialization,", ""):gsub("Heal Only", "Heal Me Only") .. ",Add Alt,Dismiss All", texts())
+assert(open("player") == ACTIONS:gsub("Bags,Quests,Professions,", ""):gsub("Specialization,", ""):gsub("Heal Only", "Heal Me Only") .. ",Add Alt,Dismiss All", texts())
 click("Add Alt")
 assert(sent() == "add 4")
 open("player")
@@ -462,7 +462,6 @@ asked, on = nil, false
 env.hooks.SetAbandonQuest()
 env.hooks.AbandonQuest()
 assert(not asked, "no bot is on it")
-print("ok")
 
 -- The active choice is checked, from the roster's state or from what was just picked.
 UnitClass = function() return "Paladin", "PALADIN" end
@@ -609,3 +608,5 @@ submenu("party1", "Formation")
 assert(boxes == 9 and DropDownList3Button1.check.backdrop.shown, boxes)
 submenu("party1", "Formation")
 assert(boxes == 9, "skinned once")
+
+print("ok")

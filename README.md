@@ -23,6 +23,7 @@ Squire is at an early stage, and currently covers **bot menus** and **trading wi
 - **See the bot's bags** next to your own while the trade window is open.
 - **Move items with a right-click**, into or out of the trade. Soulbound items go to the "will not be traded" slot.
 - **Ask for gold** by right-clicking the bot's money and entering an amount.
+- **Open a bot's bags** from its menu and right-click to use, equip, open or sell. They're stacked and sorted as you open them.
 - **Matches ElvUI**, whether its bag module is on or off.
 - **No chat spam.** The addon and the module talk over hidden addon messages.
 
@@ -65,8 +66,13 @@ Right-click a bot's portrait to command it, or your own to command all of them o
 3. Right-click an item to add it to the trade, and right-click it again to take it back.
 4. Right-click the bot's money to set how much gold it offers.
 
+To use a bot's items, pick **Squire > Bags** in its menu. A right-click uses, equips or opens the item; with a vendor's window open it sells it. Sold items can't be bought back from here.
+
 > [!NOTE]
 > The bot's bags only appear if the server lets you fully command that bot. The keyring and bank are not shown.
+
+> [!TIP]
+> `/squire debug` prints the messages between the addon and the server to your chat: `<` going out, `>` coming in. Type it again to stop.
 
 ## Development
 

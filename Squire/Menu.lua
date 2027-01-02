@@ -1,7 +1,7 @@
 -- Bot actions in the unit menus, under one Squire entry: a bot's own menu acts on it, mine (as
 -- leader) on the whole group, and a target's on every bot. One flat list, one click per entry, a
 -- confirmation only before what overwrites a bot's settings or talents. The submenus inside it are Formation, Role, Specialization and
--- the class choices, and Quests.
+-- the class choices, Quests and Professions.
 -- They are filled and shown here, in the client's own dropdown lists, when the mouse enters their
 -- entry; 3.3.5 unit menus break on a third level of their own. Menus and rosters are rebuilt often, so buttons carry plain values and nothing is built
 -- per button.
@@ -61,7 +61,7 @@ local function Guid(unit)
     return value
 end
 
-local FillFormations, FillSpecs, FillRoles, FillChoices, FillHealers, FillQuests, FillBosses, FillPullModes -- defined below
+local FillFormations, FillSpecs, FillRoles, FillChoices, FillHealers, FillQuests, FillProfessions, FillBosses, FillPullModes -- defined below
 local class, className -- of the bot whose menu is open, such as "PALADIN", "Paladin"
 
 local function Tell(guid, command) SquireSend("cmd " .. guid .. " 0 " .. command) end
@@ -501,10 +501,14 @@ local ACTIONS = {
         { "revive", "Revive at Healer", "Revive at the spirit healer.", when = AnyBot(function(unit) return UnitIsGhost(unit) end) },
     },
     { "Character",
+        { "maintenance", "Maintenance", "Restock, repair and catch up on upkeep, if the server allows it." },
+        { "equip upgrade", "Equip Upgrades", "Equip better gear from the bags." },
+        { "bags", "Bags", "Open its bags. Right-click there uses, equips or opens, and sells at a vendor.",
+            when = function(guid) return guid ~= 0 end, run = function(guid) SquireOpenBags(guid, Name(guid)) end },
         { "quests", "Quests", "Abandon or share its quests.",
             when = function(guid) return guid ~= 0 end, fill = function(...) FillQuests(...) end },
-        { "equip upgrade", "Equip Upgrades", "Equip better gear from the bags." },
-        { "maintenance", "Maintenance", "Restock, repair and catch up on upkeep, if the server allows it." },
+        { "profs", "Professions", "Not available yet.",
+            when = function(guid) return guid ~= 0 end, fill = function(level) FillProfessions(level) end },
         { "specs", "Specialization", "Switch to one of the premade specs for its class.",
             when = function(guid) return guid ~= 0 end, fill = function(...) FillSpecs(...) end },
     },
@@ -931,6 +935,9 @@ function FillQuests(level, guid)
     end
     for _, quest in ipairs(list) do AddSubmenu(level, quest[3], nil, FillQuest, { guid, quest }) end
 end
+
+-- A placeholder until professions are built.
+function FillProfessions(level) Add(level, "Coming soon") end
 
 local function GoTo(_, entry, name)
     Confirm(format("Head for %s?", name), function() DungeonDo("go\t" .. entry) end)

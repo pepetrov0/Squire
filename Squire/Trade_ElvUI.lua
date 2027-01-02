@@ -1,4 +1,4 @@
--- Gives the traded bot's bags ElvUI's look: one window left of ElvUI's when its bags are on,
+-- Gives a bot's bags ElvUI's look: one window left of ElvUI's when its bags are on,
 -- otherwise Trade.lua's frames with ElvUI's skin for Blizzard's bags.
 local ns = select(2, ...)
 if not ElvUI then return end
@@ -10,11 +10,6 @@ local GAP = 5              -- between the two windows
 
 local window, data
 local closed  -- true after its close button, until my bags close
-
-local function Tint(frame, shade)
-    local r, g, b = unpack(ns.TINT)
-    frame:SetBackdropColor(r * shade, g * shade, b * shade, E.media.backdropfadecolor[4])
-end
 
 local function CreateWindow()
     local frame = CreateFrame("Frame", "SquireElvBags", E.UIParent)
@@ -144,7 +139,6 @@ local function Place(size, width, reverse)
             button:ClearAllPoints()
             button:Point(corner, window.holder, corner,
                 direction * (total % columns * step), -direction * math.floor(total / columns) * step)
-            Tint(button, 0.2)
             button.bordered = false -- not nil, which an emptied slot would match
             button:Show()
             total = total + 1
@@ -157,7 +151,6 @@ local function Place(size, width, reverse)
     window:SetHeight(math.ceil(total / columns) * step - spacing + TOP + BOTTOM)
     window:ClearAllPoints()
     window:Point("BOTTOMRIGHT", B.BagFrame, "BOTTOMLEFT", -GAP, 0)
-    Tint(window, 0.12)
     window.size, window.width, window.reverse = size, width, reverse
 end
 
@@ -182,7 +175,7 @@ local function Render()
         local info = data.bags[bag]
         for slot = 1, info and info.size or 0 do
             local button = window.bags[bag].buttons[slot]
-            ns.SetItem(button, info[slot])
+            ns.SetItem(button, info[slot], info[-slot], data.clock)
             BorderColor(button, lowest)
         end
     end
@@ -240,7 +233,6 @@ function ns.SkinBag(frame, bag, info)
     if frame.skinnedSize ~= info.size then
         frame.skinnedSize = info.size
         for _, texture in pairs(frame.background) do texture:Hide() end
-        Tint(frame.backdrop, 0.12)
         frame.backdrop:SetBackdropBorderColor(unpack(ns.TINT))
     end
 
@@ -249,10 +241,16 @@ function ns.SkinBag(frame, bag, info)
         if not button.skinned then
             button.skinned = true
             SkinButton(button, "Default")
-            Tint(button, 0.2)
         end
         BorderColor(button, 0)
     end
+end
+
+function ns.ReopenElvUI() closed = nil end
+
+-- nil when ElvUI's bags are turned off and Blizzard's count.
+function ns.ElvUIBagsShown()
+    if B.Initialized then return B.BagFrame:IsShown() and true or false end
 end
 
 local hooked
@@ -261,10 +259,14 @@ function ns.RefreshElvUI(snapshot)
     data = snapshot
     if not hooked then
         hooked = true
-        B.BagFrame:HookScript("OnShow", Render)
+        B.BagFrame:HookScript("OnShow", function()
+            Render()
+            ns.BagsMoved()
+        end)
         B.BagFrame:HookScript("OnHide", function()
             closed = nil
             if window then window:Hide() end
+            ns.BagsMoved()
         end)
     end
     Render()
